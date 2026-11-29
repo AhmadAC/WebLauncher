@@ -761,6 +761,7 @@ function openStyleModal(appId) {
   if (!app) return;
   styleTargetId = app.id;
   styleDirty = false;
+  resetStyleNameEditor();
   buildStyleSwatches();
   refreshStyleModal();
   openModal('style-modal');
@@ -891,7 +892,63 @@ function openShortcutModal(id) {
   openModal('shortcut-modal');
 }
 
+// Inline rename: tap the app name in the Tile Style header to edit it.
+function resetStyleNameEditor() {
+  const btn = document.getElementById('style-app-name-btn');
+  const input = document.getElementById('style-app-name-input');
+  if (input) input.style.display = 'none';
+  if (btn) btn.style.display = 'flex';
+}
+
+function startStyleNameEdit() {
+  const app = findApp(styleTargetId);
+  const btn = document.getElementById('style-app-name-btn');
+  const input = document.getElementById('style-app-name-input');
+  if (!app || !btn || !input) return;
+  input.value = app.name;
+  btn.style.display = 'none';
+  input.style.display = 'block';
+  input.focus();
+  input.select();
+}
+
+async function finishStyleNameEdit(save) {
+  const input = document.getElementById('style-app-name-input');
+  if (!input || input.style.display === 'none') return; // already finished (Enter, then blur)
+  resetStyleNameEditor();
+  if (!save) return;
+  const app = findApp(styleTargetId);
+  if (!app) return;
+  const newName = input.value.trim();
+  if (!newName) return showToast("Name cannot be empty.");
+  if (newName === app.name) return;
+  const oldName = app.name;
+  app.name = newName;
+  refreshStyleModal();
+  try { await dbSaveApp(app); } catch (err) {
+    app.name = oldName;
+    refreshStyleModal();
+    recordLog('RENAME_ERR', `Could not rename "${oldName}": ${err}`);
+    return showToast("Could not rename app.");
+  }
+  renderLauncher();
+  recordLog('APP_RENAMED', `"${oldName}" -> "${newName}" (${app.id})`);
+  showToast("App renamed!");
+}
+
 function initStyleModal() {
+  const nameBtn = document.getElementById('style-app-name-btn');
+  const nameInput = document.getElementById('style-app-name-input');
+  if (nameBtn) nameBtn.onclick = startStyleNameEdit;
+  if (nameInput) {
+    nameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finishStyleNameEdit(true); nameInput.blur(); }
+      else if (e.key === 'Escape') { e.preventDefault(); finishStyleNameEdit(false); }
+    });
+    nameInput.addEventListener('blur', () => finishStyleNameEdit(true));
+  }
+
+
   const colorInput = document.getElementById('style-custom-color');
   const hexInput = document.getElementById('style-custom-hex');
   const slider = document.getElementById('style-opacity');
