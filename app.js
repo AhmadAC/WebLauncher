@@ -1,5 +1,5 @@
 // =========================================================================
-// MAIN CONTROLLER: COORDINATION, SVG ICON PICKER & UI BINDINGS
+// MAIN CONTROLLER: COORDINATION, SVG/PNG ICON PICKER & UI BINDINGS
 // =========================================================================
 
 let loggerMod = {};
@@ -8,6 +8,7 @@ let zipMod = {};
 let runtimeMod = {};
 let shortcutsMod = {};
 let floatingMenuMod = {};
+let appDataMod = {};
 
 const fallbackLogs = [];
 const moduleErrors = {};
@@ -267,8 +268,10 @@ function safeLaunchApp(app) {
 }
 
 // =========================================================================
-// SVG ICON PICKER
+// ICON PICKER (SVG or PNG; JPEG / WebP / GIF also accepted)
 // =========================================================================
+const ICON_MAX_PX = 512; // larger raster icons are scaled down so the database stays small
+
 function openIconPickerForApp(appId) {
   targetAppForIcon = appId;
   const picker = document.getElementById('icon-picker');
@@ -278,27 +281,79 @@ function openIconPickerForApp(appId) {
   }
 }
 
+function iconFileKind(file) {
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+  if (type === 'image/svg+xml' || name.endsWith('.svg')) return 'svg';
+  if (type === 'image/png' || name.endsWith('.png')) return 'png';
+  if (/^image\/(jpe?g|webp|gif)$/.test(type) || /\.(jpe?g|webp|gif)$/.test(name)) return 'raster';
+  return null;
+}
+
+function readFileAs(file, method) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader[method](file);
+  });
+}
+
+// Scales a raster data URL down to ICON_MAX_PX (keeping transparency as PNG). Small images are kept as-is.
+async function shrinkRasterIcon(dataUrl) {
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => reject(new Error('Image could not be decoded'));
+    im.src = dataUrl;
+  });
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (!w || !h) throw new Error('Image has no size');
+  if (w <= ICON_MAX_PX && h <= ICON_MAX_PX) return dataUrl;
+  const scale = ICON_MAX_PX / Math.max(w, h);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
+}
+
 async function handleIconPicked(event) {
   const file = event.target.files && event.target.files[0];
-  if (!file || !targetAppForIcon) return;
-  if (!file.name.toLowerCase().endsWith('.svg') && file.type !== 'image/svg+xml') {
-    showToast("Please select a valid .svg file");
-    return;
-  }
-  const reader = new FileReader();
-  reader.onload = async (e) => {
-    const base64Svg = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(e.target.result)))}`;
-    const target = apps.find(a => String(a.id) === String(targetAppForIcon));
-    if (target) {
-      target.icon = base64Svg;
-      await dbSaveApp(target);
-      await refreshApps();
-      showToast(`Updated icon for "${target.name}"`);
-      recordLog('ICON_UPDATED', `Custom SVG icon set for app: ${target.name} (${target.id})`);
+  const appId = targetAppForIcon;
+  targetAppForIcon = null;
+  if (!file || appId == null) return;
+
+  const kind = iconFileKind(file);
+  if (!kind) return showToast("Please choose an .svg or .png image");
+
+  let iconData;
+  try {
+    if (kind === 'svg') {
+      const text = await readFileAs(file, 'readAsText');
+      iconData = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(text)))}`;
+    } else {
+      const dataUrl = await readFileAs(file, 'readAsDataURL');
+      try { iconData = await shrinkRasterIcon(dataUrl); }
+      catch (err) { recordLog('ICON_ERR', `Could not resize icon: ${err}`); iconData = dataUrl; }
     }
-    targetAppForIcon = null;
-  };
-  reader.readAsText(file);
+  } catch (err) {
+    recordLog('ICON_ERR', `Could not read icon file: ${err}`);
+    return showToast("Could not read that image");
+  }
+
+  const target = findApp(appId);
+  if (!target) return;
+  target.icon = iconData;
+  try { await dbSaveApp(target); } catch (err) {
+    recordLog('ICON_ERR', `Could not save icon: ${err}`);
+    return showToast("Could not save icon");
+  }
+  await refreshApps();
+  showToast(`Updated icon for "${target.name}"`);
+  recordLog('ICON_UPDATED', `Custom ${kind.toUpperCase()} icon set for app: ${target.name} (${target.id})`);
 }
 
 // =========================================================================
@@ -328,8 +383,28 @@ function isLightColor(hex) {
   return rgb ? (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.62 : false;
 }
 
+// Default tile style: set by "Apply to All", used for new apps and for any app without its own style.
+const DEFAULT_TILE_STYLE_KEY = 'wl_default_tile_style';
+let defaultTileStyleCache;
+
+function getDefaultTileStyle() {
+  if (defaultTileStyleCache !== undefined) return defaultTileStyleCache;
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(DEFAULT_TILE_STYLE_KEY) || 'null'); } catch (_) { s = null; }
+  defaultTileStyleCache = (s && typeof s === 'object' && TILE_MODES.includes(s.mode)) ? s : null;
+  return defaultTileStyleCache;
+}
+
+function setDefaultTileStyle(style) {
+  defaultTileStyleCache = (style && TILE_MODES.includes(style.mode)) ? { ...style } : null;
+  try {
+    if (defaultTileStyleCache) localStorage.setItem(DEFAULT_TILE_STYLE_KEY, JSON.stringify(defaultTileStyleCache));
+    else localStorage.removeItem(DEFAULT_TILE_STYLE_KEY);
+  } catch (err) { recordLog('STYLE_ERR', `Could not save default tile style: ${err}`); }
+}
+
 function resolveTileStyle(app) {
-  const s = app.tileStyle || {};
+  const s = app.tileStyle || getDefaultTileStyle() || {};
   const mode = TILE_MODES.includes(s.mode) ? s.mode : 'gradient';
   const gradient = GRADIENT_DEFS[s.gradient] ? s.gradient : (GRADIENT_DEFS[app.gradient] ? app.gradient : GRADIENTS[0]);
   const color = normalizeHex(s.color) || '#2563eb';
@@ -507,7 +582,7 @@ export function renderLauncher() {
           <button type="button" data-export-id="${appIdStr}" class="edit-action-btn" title="Export HTML File" style="position:absolute; bottom:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#30D158; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
             <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           </button>
-          <button type="button" data-icon-id="${appIdStr}" class="edit-action-btn" title="Change SVG Icon" style="position:absolute; bottom:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#A855F7; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <button type="button" data-icon-id="${appIdStr}" class="edit-action-btn" title="Change Icon (SVG or PNG)" style="position:absolute; bottom:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#A855F7; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
             <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
           </button>
         ` : ''}
@@ -693,8 +768,9 @@ function openStyleModal(appId) {
 
 async function applyStyleToAll() {
   const app = findApp(styleTargetId);
-  if (!app || !confirm(`Apply this tile style to all ${apps.length} apps?`)) return;
+  if (!app || !confirm(`Apply this tile style to all ${apps.length} apps?\n\nIt also becomes the default, so new apps you add get it too.`)) return;
   const style = resolveTileStyle(app);
+  setDefaultTileStyle(style);
   apps.forEach(a => { a.tileStyle = { ...style }; });
   clearTimeout(styleSaveTimer);
   styleDirty = false;
@@ -703,7 +779,7 @@ async function applyStyleToAll() {
     return showToast('Could not save tile styles');
   }
   renderLauncher();
-  showToast('Style applied to all apps');
+  showToast('Style applied to all apps · new apps will use it too');
 }
 
 async function copyText(t) {
@@ -1017,6 +1093,8 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
     order: nextOrder(),
     timestamp: Date.now()
   };
+  const defaultStyle = getDefaultTileStyle();
+  if (defaultStyle) newApp.tileStyle = { ...defaultStyle };
 
   try { await dbSaveApp(newApp); } catch (err) {
     recordLog('APP_SAVE_ERR', `Could not save "${finalName}": ${err}`);
@@ -1211,52 +1289,139 @@ async function exportSingleApp(event, id) {
   showToast(`Saved "${safeFilename}"!`);
 }
 
+// Backup format v3:
+//   apps        - every app with its files, the name you set, chosen icon (SVG/PNG), tile style, order, GPU mode
+//   preferences - launcher settings (default tile style)
+//   appData     - data the apps saved themselves (localStorage + IndexedDB), see modules/appData.js
+const BACKUP_VERSION = 3;
+
 async function exportAllApps() {
   if (!apps || apps.length === 0) return showToast("No apps to export!");
+  showToast("Preparing backup...");
+
+  let appData = null;
+  if (typeof appDataMod.snapshotAppData === 'function') {
+    try {
+      appData = await appDataMod.snapshotAppData();
+      (appData.warnings || []).forEach(w => recordLog('BACKUP_WARN', w));
+    } catch (err) {
+      recordLog('BACKUP_ERR', `Could not collect app data: ${err?.stack || err}`);
+      showToast("Couldn't include app data — exporting apps only");
+    }
+  }
+
+  const payload = {
+    version: BACKUP_VERSION,
+    source: "WebLauncher",
+    exportedAt: new Date().toISOString(),
+    totalApps: apps.length,
+    apps: apps.map(a => ({ ...a })), // name, icon, tileStyle, order, launchQuery, files... everything stored
+    preferences: { defaultTileStyle: getDefaultTileStyle() },
+    appData
+  };
+
+  let jsonStr;
+  try { jsonStr = JSON.stringify(payload); } catch (err) {
+    recordLog('BACKUP_ERR', `Could not serialise backup: ${err}`);
+    return showToast("Failed to build backup.");
+  }
   const filename = `weblauncher-backup-${new Date().toISOString().split('T')[0]}.json`;
-  const jsonStr = JSON.stringify({ version: 2, source: "WebLauncher", exportedAt: new Date().toISOString(), totalApps: apps.length, apps }, null, 2);
-  if (navigator.share) {
+  recordLog('BACKUP_EXPORT', `${apps.length} apps, ${appData ? Object.keys(appData.localStorage || {}).length : 0} saved settings, ${appData ? (appData.indexedDB || []).length : 0} app databases, ${(jsonStr.length / 1048576).toFixed(1)} MB`);
+
+  // 1) Share sheet (iOS "Save to Files")
+  if (navigator.share && navigator.canShare) {
     try {
       const file = new File([jsonStr], filename, { type: 'application/json' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "WebLauncher Backup" }); closeModal('backup-modal'); return showToast("Backup saved!"); }
-    } catch (err) { if (err.name === 'AbortError') return; }
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: "WebLauncher Backup" });
+        closeModal('backup-modal');
+        return showToast("Backup saved!");
+      }
+    } catch (err) { if (err && err.name === 'AbortError') return; }
   }
+
+  // 2) Plain download
+  try {
+    const url = URL.createObjectURL(new Blob([jsonStr], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    closeModal('backup-modal');
+    return showToast(`Saved "${filename}"`);
+  } catch (err) { recordLog('BACKUP_ERR', `Download failed: ${err}`); }
+
+  // 3) Clipboard as last resort
   navigator.clipboard.writeText(jsonStr).then(() => showToast("Backup JSON copied to clipboard!")).catch(() => showToast("Failed to export backup."));
 }
 
-function handleBackupSelected(event) {
+function backupHasAppData(d) {
+  return !!(d && typeof d === 'object' &&
+    (Object.keys(d.localStorage || {}).length || (Array.isArray(d.indexedDB) && d.indexedDB.length) || d.cookies));
+}
+
+async function handleBackupSelected(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async function(e) {
-    try {
-      const parsed = JSON.parse(e.target.result);
-      const importedApps = Array.isArray(parsed) ? parsed : (parsed.apps || []);
-      if (!Array.isArray(importedApps) || importedApps.length === 0) return showToast("No valid apps found in backup file.");
-      let restoredCount = 0;
-      for (const item of importedApps) {
-        if (item && item.name && (item.files || item.code)) {
-          await dbSaveApp({
-            id: item.id || Date.now() + Math.floor(Math.random() * 1000),
-            name: item.name,
-            gradient: item.gradient || GRADIENTS[Math.floor(Math.random() * GRADIENTS.length)],
-            entry: item.entry || 'index.html',
-            files: item.files || { 'index.html': { content: item.code, isBinary: false, type: 'text/html' } },
-            code: item.code || (item.files && item.files[item.entry || 'index.html']?.content) || '',
-            icon: item.icon || null,
-            tileStyle: item.tileStyle || undefined,
-            order: Number.isFinite(item.order) ? item.order : undefined,
-            timestamp: item.timestamp || Date.now()
-          });
-          restoredCount++;
-        }
+
+  let parsed;
+  try { parsed = JSON.parse(await file.text()); } catch (_) { return showToast("Invalid backup JSON file."); }
+
+  const importedApps = Array.isArray(parsed) ? parsed : (parsed && parsed.apps) || [];
+  const appData = !Array.isArray(parsed) && parsed ? parsed.appData : null;
+  const prefs = !Array.isArray(parsed) && parsed ? parsed.preferences : null;
+  if (!Array.isArray(importedApps) || (importedApps.length === 0 && !backupHasAppData(appData))) {
+    return showToast("No valid apps found in backup file.");
+  }
+
+  let restoreData = false;
+  if (backupHasAppData(appData)) {
+    restoreData = confirm("This backup also contains the data and settings saved inside your apps.\n\nRestore it too? (Saved data for those apps on this device will be replaced.)");
+  }
+
+  showToast("Restoring backup...");
+  let restoredCount = 0;
+  for (const item of importedApps) {
+    if (!item || !item.name || !(item.files || item.code)) continue;
+    const entry = item.entry || 'index.html';
+    // Keep every stored field (custom name, icon, tileStyle, order, launchQuery, useServer, ...)
+    const restored = {
+      ...item,
+      id: item.id || Date.now() + Math.floor(Math.random() * 1000),
+      gradient: item.gradient || GRADIENTS[Math.floor(Math.random() * GRADIENTS.length)],
+      entry,
+      files: item.files || { 'index.html': { content: item.code, isBinary: false, type: 'text/html' } },
+      code: item.code || (item.files && item.files[entry]?.content) || '',
+      icon: item.icon || null,
+      order: Number.isFinite(item.order) ? item.order : undefined,
+      timestamp: item.timestamp || Date.now()
+    };
+    if (!restored.tileStyle) delete restored.tileStyle;
+    try { await dbSaveApp(restored); restoredCount++; }
+    catch (err) { recordLog('RESTORE_ERR', `Could not restore "${item.name}": ${err}`); }
+  }
+
+  if (prefs && typeof prefs === 'object' && 'defaultTileStyle' in prefs) setDefaultTileStyle(prefs.defaultTileStyle);
+
+  let dataMsg = '';
+  if (restoreData) {
+    if (typeof appDataMod.restoreAppData === 'function') {
+      try {
+        const r = await appDataMod.restoreAppData(appData);
+        r.errors.forEach(e => recordLog('RESTORE_DATA_ERR', e));
+        recordLog('RESTORE_DATA', `${r.localKeys} saved settings, ${r.databases} databases (${r.records} records)`);
+        dataMsg = r.errors.length ? ' + app data (some items failed, see Debug Log)' : ' + app data';
+      } catch (err) {
+        recordLog('RESTORE_DATA_ERR', String(err?.stack || err));
+        dataMsg = ' (app data failed, see Debug Log)';
       }
-      await refreshApps();
-      closeModal('backup-modal');
-      showToast(`Restored ${restoredCount} apps!`);
-    } catch (_) { showToast("Invalid backup JSON file."); }
-  };
-  reader.readAsText(file);
+    } else dataMsg = ' (app data module unavailable)';
+    // Settings written by the restore (e.g. default tile style) must be re-read
+    defaultTileStyleCache = undefined;
+  }
+
+  await refreshApps();
+  closeModal('backup-modal');
+  showToast(`Restored ${restoredCount} app${restoredCount === 1 ? '' : 's'}${dataMsg}!`);
 }
 
 // =========================================================================
@@ -1420,12 +1585,13 @@ async function boot() {
     fallbackLogs.forEach(line => { try { loggerMod.recordLog('EARLY_LOG', line); } catch (_) {} });
   }
 
-  [dbMod, zipMod, runtimeMod, shortcutsMod, floatingMenuMod] = await Promise.all([
+  [dbMod, zipMod, runtimeMod, shortcutsMod, floatingMenuMod, appDataMod] = await Promise.all([
     safeImport('./modules/db.js'),
     safeImport('./modules/zip.js'),
     safeImport('./modules/runtime.js'),
     safeImport('./modules/shortcuts.js'),
-    safeImport('./modules/floatingMenu.js')
+    safeImport('./modules/floatingMenu.js'),
+    safeImport('./modules/appData.js')
   ]);
 
   if (typeof runtimeMod.registerVirtualServer === 'function') {
