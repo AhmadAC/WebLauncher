@@ -67,7 +67,7 @@ ${icon}
 </dict></plist>`;
 }
 
-// Renders the app's SVG icon (or first letter) to a 180px PNG, returns base64 or ''.
+// Renders the app's SVG/PNG icon (or first letter) to a 180px PNG, returns base64 or ''.
 export async function renderIconPng(app) {
   try {
     const c = document.createElement('canvas'); c.width = c.height = 180;
