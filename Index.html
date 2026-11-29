@@ -238,8 +238,8 @@
   <input type="file" id="zip-picker" accept=".zip,application/zip,application/x-zip-compressed" style="display:none;">
   <input type="file" id="single-picker" accept=".html,.htm,text/html,text/plain" style="display:none;">
   <input type="file" id="backup-picker" accept=".json,application/json,text/plain" style="display:none;">
-  <!-- SVG ICON PICKER FOR IPHONE -->
-  <input type="file" id="icon-picker" accept=".svg,image/svg+xml" style="display:none;">
+  <!-- ICON PICKER (SVG or PNG; JPEG/WebP/GIF also accepted) -->
+  <input type="file" id="icon-picker" accept=".svg,.png,.jpg,.jpeg,.webp,.gif,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" style="display:none;">
 
   <!-- IMPORT MODAL -->
   <div id="import-modal" style="position:fixed; inset:0; z-index:50; display:none; background:rgba(0,0,0,0.75); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); align-items:center; justify-content:center; padding:16px;">
@@ -461,7 +461,7 @@
             <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
             <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
           </svg>
-          <span>Export All Apps (Save Backup)</span>
+          <span>Export All Apps + Data (Save Backup)</span>
         </button>
 
         <button type="button" id="btn-restore-backup" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.1); color:white; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
