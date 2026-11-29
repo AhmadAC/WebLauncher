@@ -605,7 +605,7 @@ export function renderLauncher() {
   if (!isEditMode && !query && apps.length > 0) {
     const addTile = document.createElement('div');
     addTile.style.cssText = "display:flex; flex-direction:column; align-items:center; cursor:pointer;";
-    addTile.onclick = () => openModal('import-modal');
+    addTile.onclick = () => openImportModal();
     addTile.innerHTML = `
       <button type="button" class="squircle app-press" style="width:68px; height:68px; background:rgba(255,255,255,0.05); border:2px dashed rgba(255,255,255,0.2); display:flex; flex-direction:column; align-items:center; justify-content:center; color:rgba(255,255,255,0.4); cursor:pointer; pointer-events:none;">
         <svg style="width:24px; height:24px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -926,6 +926,9 @@ function initStyleModal() {
   const btnSc = document.getElementById('btn-style-shortcut');
   if (btnSc) btnSc.onclick = () => { const id = styleTargetId; closeModal('style-modal'); if (id != null) openShortcutModal(id); };
 
+  const btnUpdate = document.getElementById('btn-style-update');
+  if (btnUpdate) btnUpdate.onclick = () => { const id = styleTargetId; closeModal('style-modal'); if (id != null) openImportModal(id); };
+
   const btnIcon = document.getElementById('btn-style-icon');
   if (btnIcon) btnIcon.onclick = () => { const id = styleTargetId; closeModal('style-modal'); if (id != null) openIconPickerForApp(id); };
 }
@@ -1069,12 +1072,81 @@ function initDragListeners() {
 // =========================================================================
 // APP MANAGEMENT, TRASH & BACKUP
 // =========================================================================
+// -------------------------------------------------------------------------
+// UPDATE AN EXISTING APP IN PLACE
+// The import screen doubles as the "update" screen: when updateTargetId is set,
+// whatever the user picks (HTML, ZIP, files, folder) replaces that app's files
+// but keeps its id, so iOS home-screen shortcuts (weblauncher://launch?app=<id>),
+// the custom name, icon, tile style, position, GPU mode and saved app data all stay.
+// -------------------------------------------------------------------------
+let updateTargetId = null;
+
+function openImportModal(updateId = null) {
+  const app = updateId != null ? findApp(updateId) : null;
+  updateTargetId = app ? app.id : null;
+  const title = document.getElementById('import-modal-title');
+  if (title) title.textContent = app ? `Update "${app.name}"` : 'Import App or Modules';
+  const note = document.getElementById('import-update-note');
+  if (note) {
+    note.textContent = app
+      ? 'Pick the new version below. Its files replace the current ones; the name, icon, tile style, Home Screen shortcut and saved data stay the same.'
+      : '';
+    note.style.display = app ? 'block' : 'none';
+  }
+  openModal('import-modal');
+}
+
+async function replaceAppFiles(id, appFiles, entryName) {
+  const app = findApp(id);
+  if (!app) return showToast("App to update was not found.");
+  const name = app.name;
+  const previous = { files: app.files, entry: app.entry, code: app.code, timestamp: app.timestamp };
+
+  app.files = appFiles;
+  app.entry = entryName;
+  app.code = appFiles[entryName] ? appFiles[entryName].content : '';
+  app.timestamp = Date.now(); // new version stamp -> iOS local server re-copies the files
+
+  try { await dbSaveApp(app); } catch (err) {
+    Object.assign(app, previous);
+    recordLog('APP_UPDATE_ERR', `Could not update "${name}": ${err}`);
+    return showToast(`Failed to update "${name}".`);
+  }
+
+  // Drop the service worker's cached copy so the next launch serves the new files.
+  try { navigator.serviceWorker?.controller?.postMessage({ type: 'vfs-clear', id: String(app.id) }); } catch (_) {}
+
+  await refreshApps();
+  const count = Object.keys(appFiles).length;
+  recordLog('APP_UPDATED', `Updated files for "${name}" (${app.id}): ${count} files, entry ${entryName}`);
+  showUndoToast(`Updated "${name}" (${count} file${count === 1 ? '' : 's'})`, async () => {
+    const current = findApp(id);
+    if (!current) return;
+    Object.assign(current, previous, { timestamp: Date.now() });
+    try {
+      await dbSaveApp(current);
+      try { navigator.serviceWorker?.controller?.postMessage({ type: 'vfs-clear', id: String(current.id) }); } catch (_) {}
+      await refreshApps();
+      recordLog('APP_UPDATE_UNDO', `Restored previous files for "${name}" (${id})`);
+      showToast(`Restored previous version of "${name}"`);
+    } catch (err) {
+      recordLog('APP_UPDATE_ERR', `Undo failed for "${name}": ${err}`);
+      showToast("Could not undo the update.");
+    }
+  });
+}
+
 async function finalizeMultiFileApp(appFiles, fallbackName) {
+  const updateId = updateTargetId;
+  updateTargetId = null;
+
   const fileKeys = appFiles && typeof appFiles === 'object' ? Object.keys(appFiles) : [];
   if (fileKeys.length === 0) return showToast("No usable files found.");
 
   let entryName = fileKeys.find(k => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm');
   if (!entryName) entryName = fileKeys.find(k => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm')) || fileKeys[0];
+
+  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName);
 
   let finalName = fallbackName || 'My App';
   if (appFiles[entryName] && !appFiles[entryName].isBinary && typeof appFiles[entryName].content === 'string') {
@@ -1432,8 +1504,8 @@ function bindUIEvents() {
 
   if (byId('btn-download-logs')) byId('btn-download-logs').onclick = downloadAppLogs;
   if (byId('btn-open-backup')) byId('btn-open-backup').onclick = () => openModal('backup-modal');
-  if (byId('btn-open-import')) byId('btn-open-import').onclick = () => openModal('import-modal');
-  if (byId('empty-import-btn')) byId('empty-import-btn').onclick = () => openModal('import-modal');
+  if (byId('btn-open-import')) byId('btn-open-import').onclick = () => openImportModal();
+  if (byId('empty-import-btn')) byId('empty-import-btn').onclick = () => openImportModal();
   if (byId('empty-restore-btn')) byId('empty-restore-btn').onclick = () => triggerPicker('backup-picker');
 
   const editBtn = byId('edit-toggle-btn');
@@ -1443,7 +1515,7 @@ function bindUIEvents() {
       editBtn.innerText = isEditMode ? 'Done' : 'Edit';
       editBtn.style.background = isEditMode ? '#0A84FF' : 'rgba(255,255,255,0.1)';
       const hint = byId('footer-hint');
-      if (hint) hint.innerText = isEditMode ? 'Touch & hold a tile to move it · Tap a tile to change its color' : 'Tap an app to launch full-screen';
+      if (hint) hint.innerText = isEditMode ? 'Touch & hold a tile to move it · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
       renderLauncher();
     };
   }
