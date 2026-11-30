@@ -182,6 +182,8 @@ function triggerPicker(id) {
   // and never returns any files, so folders go through the native DeviceFiles plugin instead.
   if (id === 'folder-picker') {
     const DF = getNativeDeviceFiles();
+    const cap = window.Capacitor;
+    recordLog('FOLDER_BUTTON', `native picker ${DF ? 'available' : 'NOT available'} (platform=${cap && cap.getPlatform ? cap.getPlatform() : 'web'}, DeviceFiles=${!!(cap && cap.Plugins && cap.Plugins.DeviceFiles)})`);
     if (DF) {
       closeModal('import-modal');
       importFolderNative(DF);
@@ -235,6 +237,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
+const LAUNCHER_BUILD = '2026-11-30b (native folder import v2)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -272,13 +275,15 @@ function nativeB64ToEntry(path, b64) {
 
 async function importFolderNative(DF) {
   let root, name;
+  recordLog('FOLDER_PICKER_OPEN', 'Asking iOS to show the folder picker');
   try {
     ({ root, name } = await DF.pickFolder());
   } catch (err) {
     const msg = String(err && err.message || err);
-    if (/cancel/i.test(msg)) { updateTargetId = null; return; }
+    if (/^cancel/i.test(msg)) { updateTargetId = null; recordLog('FOLDER_PICKER_CANCEL', 'Folder picker closed without a selection'); return; }
+    updateTargetId = null;
     recordLog('FOLDER_ERR', `Folder picker failed: ${msg}`);
-    return showToast("Could not open the folder picker.");
+    return showToast("Couldn't open the folder picker. Try ZIP or Select Multiple Files.");
   }
   if (!root) return;
   name = name || 'My App';
@@ -1858,6 +1863,7 @@ async function boot() {
     } catch (err) { recordLog('SHORTCUT_ERR', `Shortcut listener failed: ${err}`); }
   }
 
+  recordLog('BUILD', `WebLauncher ${LAUNCHER_BUILD}`);
   recordLog('SMB_STATUS', window.Smb ? 'Native SMB plugin detected and ready.' : 'Native SMB plugin not available (in-browser or not compiled into host).');
 }
 

@@ -141,16 +141,37 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
 
     // MARK: - Picking folders
 
+    /// The controller currently on screen. Presenting from the root controller while something else is
+    /// already presented makes UIKit silently drop the request (the JS promise would then never settle).
+    private func topViewController() -> UIViewController? {
+        var top = bridge?.viewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+
     @objc func pickFolder(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard let vc = self.bridge?.viewController else { call.reject("No view controller available"); return }
+            guard let vc = self.topViewController() else { call.reject("No view controller available"); return }
             if let old = self.pendingPick { old.reject("cancelled"); self.bridge?.releaseCall(old) }
             self.bridge?.saveCall(call)
             self.pendingPick = call
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
             picker.delegate = self
             picker.allowsMultipleSelection = false
+            picker.modalPresentationStyle = .formSheet
             vc.present(picker, animated: true)
+
+            // Watchdog: if UIKit refused to show the picker, fail loudly instead of hanging forever.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self, weak picker] in
+                guard let self = self, let pending = self.pendingPick, pending === call else { return }
+                if picker?.presentingViewController == nil {
+                    self.pendingPick = nil
+                    pending.reject("The folder picker could not be shown (presenting from \(type(of: vc)))")
+                    self.bridge?.releaseCall(pending)
+                }
+            }
         }
     }
 
@@ -159,7 +180,10 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         pendingPick = nil
         defer { bridge?.releaseCall(call) }
         guard let url = urls.first else { call.reject("cancelled"); return }
-        guard url.startAccessingSecurityScopedResource() else {
+        // Returns false for folders inside this app's own container ("On My iPhone › WebLauncher"),
+        // which need no security scope and are still readable, so don't treat false as a failure.
+        let scoped = url.startAccessingSecurityScopedResource()
+        guard scoped || FileManager.default.isReadableFile(atPath: url.path) else {
             call.reject("iOS did not grant access to that folder")
             return
         }
@@ -172,7 +196,7 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
             lock.lock(); accessed[id] = url; lock.unlock()
             call.resolve(["root": id, "name": url.lastPathComponent])
         } catch {
-            url.stopAccessingSecurityScopedResource()
+            if scoped { url.stopAccessingSecurityScopedResource() }
             call.reject(error.localizedDescription)
         }
     }
