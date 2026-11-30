@@ -9,6 +9,7 @@ let runtimeMod = {};
 let shortcutsMod = {};
 let floatingMenuMod = {};
 let appDataMod = {};
+let appControlsMod = {};
 
 const fallbackLogs = [];
 const moduleErrors = {};
@@ -237,7 +238,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-11-30b (native folder import v2)';
+const LAUNCHER_BUILD = '2026-12-01b (day/night + keyboard)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -1819,13 +1820,14 @@ async function boot() {
     fallbackLogs.forEach(line => { try { loggerMod.recordLog('EARLY_LOG', line); } catch (_) {} });
   }
 
-  [dbMod, zipMod, runtimeMod, shortcutsMod, floatingMenuMod, appDataMod] = await Promise.all([
+  [dbMod, zipMod, runtimeMod, shortcutsMod, floatingMenuMod, appDataMod, appControlsMod] = await Promise.all([
     safeImport('./modules/db.js'),
     safeImport('./modules/zip.js'),
     safeImport('./modules/runtime.js'),
     safeImport('./modules/shortcuts.js'),
     safeImport('./modules/floatingMenu.js'),
-    safeImport('./modules/appData.js')
+    safeImport('./modules/appData.js'),
+    safeImport('./modules/appControls.js')
   ]);
 
   if (typeof runtimeMod.registerVirtualServer === 'function') {
@@ -1833,6 +1835,14 @@ async function boot() {
   }
   if (typeof floatingMenuMod.setupFloatingMenu === 'function') {
     try { floatingMenuMod.setupFloatingMenu(); } catch (err) { recordLog('MENU_INIT_ERR', String(err)); }
+  }
+  if (typeof appControlsMod.setupAppControls === 'function') {
+    try {
+      appControlsMod.setupAppControls({
+        getCurrentApp: () => (typeof runtimeMod.getCurrentRunningApp === 'function' ? runtimeMod.getCurrentRunningApp() : null),
+        showToast
+      });
+    } catch (err) { recordLog('MENU_INIT_ERR', `Day/Night & keyboard controls: ${err}`); }
   }
 
   syncNativePlugins();
