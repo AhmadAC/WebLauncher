@@ -49,7 +49,7 @@ export function downloadAppLogs() {
     try {
       const file = new File([content], filename, { type: 'text/plain' });
       if (navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: "WebLauncher Crash Log" }).catch(() => {});
+        navigator.share({ files: [file] }).catch(() => {}); // no title: iOS would save it as an extra text.txt
         return;
       }
     } catch (e) {}

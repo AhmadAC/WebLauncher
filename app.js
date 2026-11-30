@@ -39,7 +39,7 @@ async function downloadAppLogs() {
     try {
       const file = new File([text], filename, { type: 'text/plain' });
       if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'WebLauncher Debug Log' });
+        await navigator.share({ files: [file] }); // no title: iOS would save it as an extra text.txt
         return showToast('Debug log shared!');
       }
     } catch (err) {
@@ -178,6 +178,16 @@ function escapeHtml(str) {
 }
 
 function triggerPicker(id) {
+  // In the iOS app, <input webkitdirectory> opens a Files picker whose "Open" button spins forever
+  // and never returns any files, so folders go through the native DeviceFiles plugin instead.
+  if (id === 'folder-picker') {
+    const DF = getNativeDeviceFiles();
+    if (DF) {
+      closeModal('import-modal');
+      importFolderNative(DF);
+      return;
+    }
+  }
   const input = document.getElementById(id);
   if (input) {
     input.value = '';
@@ -219,6 +229,96 @@ async function dbSaveApps(list) {
 async function dbLoadApps() {
   if (typeof dbMod.loadAppsFromDB === 'function') return dbMod.loadAppsFromDB();
   throw new Error('loadAppsFromDB not available in modules/db.js');
+}
+
+// -------------------------------------------------------------------------
+// NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
+// read every file through the DeviceFiles plugin and install it like a ZIP.
+// -------------------------------------------------------------------------
+const FOLDER_MAX_FILES = 5000;
+const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
+
+function getNativeDeviceFiles() {
+  const cap = window.Capacitor;
+  const DF = cap && cap.Plugins && cap.Plugins.DeviceFiles;
+  const native = cap && (typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform() : (cap.getPlatform && cap.getPlatform() !== 'web'));
+  return native && DF && typeof DF.pickFolder === 'function' && typeof DF.list === 'function' && typeof DF.read === 'function' ? DF : null;
+}
+
+function skipFolderEntry(name) {
+  return !name || name === '.DS_Store' || name === '__MACOSX' || name === '.git' || name === 'Thumbs.db' || name.startsWith('._');
+}
+
+async function readNativeFileB64(DF, root, path, size) {
+  if (!size || size <= FOLDER_READ_CHUNK) return (await DF.read({ root, path })).data || '';
+  let out = '';
+  for (let offset = 0; offset < size; offset += FOLDER_READ_CHUNK) {
+    const { data } = await DF.read({ root, path, offset, length: FOLDER_READ_CHUNK });
+    if (!data) break;
+    out += data;
+  }
+  return out;
+}
+
+function nativeB64ToEntry(path, b64) {
+  const mime = typeof zipMod.getMimeType === 'function' ? zipMod.getMimeType(path) : 'application/octet-stream';
+  const isText = typeof zipMod.isTextFile === 'function' ? zipMod.isTextFile(mime) : /^text\/|javascript|json|svg|xml/.test(mime);
+  if (!isText) return { content: b64, isBinary: true, type: mime };
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { content: new TextDecoder('utf-8').decode(bytes), isBinary: false, type: mime };
+}
+
+async function importFolderNative(DF) {
+  let root, name;
+  try {
+    ({ root, name } = await DF.pickFolder());
+  } catch (err) {
+    const msg = String(err && err.message || err);
+    if (/cancel/i.test(msg)) { updateTargetId = null; return; }
+    recordLog('FOLDER_ERR', `Folder picker failed: ${msg}`);
+    return showToast("Could not open the folder picker.");
+  }
+  if (!root) return;
+  name = name || 'My App';
+  showToast(`Reading "${name}"...`);
+  recordLog('FOLDER_PICKED', `Native folder picked: ${name}`);
+
+  try {
+    const entries = [];
+    const walk = async (dir, depth) => {
+      if (depth > 16) return;
+      const res = await DF.list({ root, path: dir });
+      for (const k of (res && res.entries) || []) {
+        if (skipFolderEntry(k.name)) continue;
+        const path = dir ? `${dir}/${k.name}` : k.name;
+        if (k.isDir) await walk(path, depth + 1);
+        else entries.push({ path, size: Number(k.size) || 0 });
+        if (entries.length > FOLDER_MAX_FILES) throw new Error(`folder has more than ${FOLDER_MAX_FILES} files`);
+      }
+    };
+    await walk('', 0);
+    if (!entries.length) throw new Error('folder is empty');
+
+    let files = {};
+    let done = 0;
+    for (const e of entries) {
+      files[e.path] = nativeB64ToEntry(e.path, await readNativeFileB64(DF, root, e.path, e.size));
+      done++;
+      if (entries.length > 20 && done % 10 === 0) showToast(`Reading "${name}"... ${done}/${entries.length}`);
+    }
+    if (typeof zipMod.normalizeFileTree === 'function') files = zipMod.normalizeFileTree(files);
+    recordLog('FOLDER_READ', `${name}: ${entries.length} files, ${(entries.reduce((n, e) => n + e.size, 0) / 1048576).toFixed(1)} MB`);
+    await finalizeMultiFileApp(files, name);
+  } catch (err) {
+    updateTargetId = null;
+    recordLog('FOLDER_ERR', `Folder import failed (${name}): ${err && err.stack || err}`);
+    showToast(`Error importing folder: ${err && err.message || err}`);
+  } finally {
+    // The pick is one-off: don't leave it in the saved-locations list the plugin keeps.
+    try { if (typeof DF.removeRoot === 'function') await DF.removeRoot({ root }); } catch (_) {}
+  }
 }
 
 async function readSingleOrMultiFile(file) {
@@ -1408,7 +1508,7 @@ async function exportSingleApp(event, id) {
   if (navigator.share && navigator.canShare) {
     try {
       const file = new File([codeToExport], safeFilename, { type: 'text/html' });
-      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: targetApp.name }); return showToast("Exported successfully!"); }
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return showToast("Exported successfully!"); }
     } catch (err) { if (err.name === 'AbortError') return; }
   }
   const url = URL.createObjectURL(new Blob([codeToExport], { type: 'text/html;charset=utf-8' }));
@@ -1462,7 +1562,7 @@ async function exportAllApps() {
     try {
       const file = new File([jsonStr], filename, { type: 'application/json' });
       if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: "WebLauncher Backup" });
+        await navigator.share({ files: [file] });
         closeModal('backup-modal');
         return showToast("Backup saved!");
       }
@@ -1643,7 +1743,7 @@ function bindUIEvents() {
           files[rel] = await readSingleOrMultiFile(file);
         }
         await finalizeMultiFileApp(files, appName);
-      } catch (err) { recordLog('FOLDER_ERR', `Folder import failed: ${err}`); showToast("Error importing folder."); }
+      } catch (err) { updateTargetId = null; recordLog('FOLDER_ERR', `Folder import failed: ${err}`); showToast("Error importing folder."); }
     };
   }
 
