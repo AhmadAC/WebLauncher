@@ -238,7 +238,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-01b (day/night + keyboard)';
+const LAUNCHER_BUILD = '2026-12-05a (zip export + zip backup)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -685,7 +685,7 @@ export function renderLauncher() {
           <button type="button" data-rename-id="${appIdStr}" class="edit-action-btn" title="Rename App" style="position:absolute; top:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#0A84FF; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
             <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
           </button>
-          <button type="button" data-export-id="${appIdStr}" class="edit-action-btn" title="Export HTML File" style="position:absolute; bottom:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#30D158; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <button type="button" data-export-id="${appIdStr}" class="edit-action-btn" title="Export (HTML, or ZIP for multi-file apps)" style="position:absolute; bottom:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#30D158; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
             <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           </button>
           <button type="button" data-icon-id="${appIdStr}" class="edit-action-btn" title="Change Icon (SVG or PNG)" style="position:absolute; bottom:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#A855F7; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
@@ -1502,33 +1502,99 @@ async function saveRename() {
   closeModal('rename-modal');
 }
 
+// Hands a finished file to the user: iOS share sheet ("Save to Files"), then a normal download.
+// Returns 'saved' | 'cancelled' | 'failed'.
+async function deliverBlob(blob, filename, mime) {
+  if (navigator.share && navigator.canShare) {
+    try {
+      const file = new File([blob], filename, { type: mime });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return 'saved'; }
+    } catch (err) { if (err && err.name === 'AbortError') return 'cancelled'; }
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    return 'saved';
+  } catch (err) { recordLog('EXPORT_ERR', `Download failed: ${err}`); return 'failed'; }
+}
+
 async function exportSingleApp(event, id) {
   event.stopPropagation();
   const targetApp = apps.find(a => String(a.id) === String(id));
   if (!targetApp) return showToast("Could not find app to export.");
+  const base = typeof zipMod.safeFileBase === 'function' ? zipMod.safeFileBase(targetApp.name) : (targetApp.name.toLowerCase().replace(/[^a-z0-9_-]/gi, '_') || 'app');
+
+  // Multi-file apps (ZIP / folder / ES modules / WASM) can't be flattened into one HTML file:
+  // export every file, with its original paths, as a ZIP that re-imports as the same app.
+  if (typeof zipMod.isMultiFileApp === 'function' && zipMod.isMultiFileApp(targetApp)) {
+    if (typeof zipMod.buildAppZip !== 'function') return showToast("ZIP module unavailable.");
+    showToast(`Packing "${targetApp.name}"...`);
+    let blob;
+    try { blob = await zipMod.buildAppZip(targetApp); } catch (err) {
+      recordLog('EXPORT_ERR', `Could not zip "${targetApp.name}": ${err?.stack || err}`);
+      return showToast("Failed to build ZIP.");
+    }
+    const zipName = `${base}.zip`;
+    recordLog('APP_EXPORT_ZIP', `${targetApp.name}: ${Object.keys(targetApp.files).length} files, ${(blob.size / 1048576).toFixed(1)} MB`);
+    const res = await deliverBlob(blob, zipName, 'application/zip');
+    if (res === 'saved') showToast(`Saved "${zipName}"!`);
+    else if (res === 'failed') showToast("Failed to export ZIP.");
+    return;
+  }
+
   const codeToExport = typeof runtimeMod.getExportableCode === 'function'
     ? runtimeMod.getExportableCode(targetApp)
     : (targetApp.code || (targetApp.files && targetApp.files[targetApp.entry || 'index.html']?.content) || '');
-  const safeFilename = `${targetApp.name.toLowerCase().replace(/[^a-z0-9_-]/gi, '_') || 'app'}.html`;
-
-  if (navigator.share && navigator.canShare) {
-    try {
-      const file = new File([codeToExport], safeFilename, { type: 'text/html' });
-      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return showToast("Exported successfully!"); }
-    } catch (err) { if (err.name === 'AbortError') return; }
-  }
-  const url = URL.createObjectURL(new Blob([codeToExport], { type: 'text/html;charset=utf-8' }));
-  const a = document.createElement('a'); a.href = url; a.download = safeFilename;
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  showToast(`Saved "${safeFilename}"!`);
+  const safeFilename = `${base}.html`;
+  const res = await deliverBlob(new Blob([codeToExport], { type: 'text/html;charset=utf-8' }), safeFilename, 'text/html');
+  if (res === 'saved') showToast(`Saved "${safeFilename}"!`);
+  else if (res === 'failed') showToast("Failed to export app.");
 }
 
-// Backup format v3:
-//   apps        - every app with its files, the name you set, chosen icon (SVG/PNG), tile style, order, GPU mode
-//   preferences - launcher settings (default tile style)
-//   appData     - data the apps saved themselves (localStorage + IndexedDB), see modules/appData.js
+// Backup formats:
+//   v3 (.json)  - one JSON file: apps (with all files inline), preferences, appData. Used when every app is a single HTML file.
+//   v4 (.zip)   - used as soon as any app has multiple files (ZIP / folder / ES modules / WASM), because those cannot
+//                 survive being flattened into JSON-or-HTML reliably and are easier to inspect as real files:
+//                   weblauncher-backup.json   manifest: app metadata (name, icon, tile style, order...), preferences, appData
+//                   apps/01-name.zip          one ZIP per multi-file app, with its original file tree
+//                   apps/02-name.html         single-file apps
+//   Restore accepts both.
 const BACKUP_VERSION = 3;
+const BACKUP_ZIP_VERSION = 4;
+const BACKUP_MANIFEST = 'weblauncher-backup.json';
+
+async function buildBackupZip(payloadBase) {
+  const enc = new TextEncoder();
+  const entries = [];
+  const manifestApps = [];
+  const used = new Set();
+  let n = 0;
+  for (const app of apps) {
+    n++;
+    const base = `${String(n).padStart(2, '0')}-${zipMod.safeFileBase(app.name)}`;
+    const meta = { ...app };
+    delete meta.files; delete meta.code;
+    if (zipMod.isMultiFileApp(app)) {
+      const blob = await zipMod.buildAppZip(app);
+      meta.package = `apps/${base}.zip`;
+      entries.push({ name: meta.package, data: new Uint8Array(await blob.arrayBuffer()) });
+    } else {
+      const entryKey = app.entry || 'index.html';
+      const only = app.files ? Object.values(app.files)[0] : null;
+      const html = app.code || (app.files && app.files[entryKey]?.content) || (only && only.content) || '';
+      meta.package = `apps/${base}.html`;
+      entries.push({ name: meta.package, data: enc.encode(html) });
+    }
+    if (used.has(meta.package)) meta.package = meta.package.replace(/(\.\w+)$/, `-${n}$1`);
+    used.add(meta.package);
+    manifestApps.push(meta);
+  }
+  const manifest = { ...payloadBase, version: BACKUP_ZIP_VERSION, format: 'zip', apps: manifestApps };
+  entries.unshift({ name: BACKUP_MANIFEST, data: enc.encode(JSON.stringify(manifest)) });
+  return zipMod.buildZip(entries);
+}
 
 async function exportAllApps() {
   if (!apps || apps.length === 0) return showToast("No apps to export!");
@@ -1545,14 +1611,37 @@ async function exportAllApps() {
     }
   }
 
-  const payload = {
-    version: BACKUP_VERSION,
+  const payloadBase = {
     source: "WebLauncher",
     exportedAt: new Date().toISOString(),
     totalApps: apps.length,
-    apps: apps.map(a => ({ ...a })), // name, icon, tileStyle, order, launchQuery, files... everything stored
     preferences: { defaultTileStyle: getDefaultTileStyle() },
     appData
+  };
+  const day = new Date().toISOString().split('T')[0];
+  const stats = `${apps.length} apps, ${appData ? Object.keys(appData.localStorage || {}).length : 0} saved settings, ${appData ? (appData.indexedDB || []).length : 0} app databases`;
+
+  // Any multi-file app -> ZIP backup with one ZIP per app inside
+  const wantsZip = typeof zipMod.isMultiFileApp === 'function' && typeof zipMod.buildZip === 'function' &&
+    typeof zipMod.buildAppZip === 'function' && apps.some(a => zipMod.isMultiFileApp(a));
+  if (wantsZip) {
+    let blob;
+    try { blob = await buildBackupZip(payloadBase); } catch (err) {
+      recordLog('BACKUP_ERR', `Could not build ZIP backup: ${err?.stack || err}`);
+      return showToast("Failed to build backup ZIP.");
+    }
+    const zipName = `weblauncher-backup-${day}.zip`;
+    recordLog('BACKUP_EXPORT', `ZIP: ${stats}, ${apps.filter(a => zipMod.isMultiFileApp(a)).length} app ZIP(s), ${(blob.size / 1048576).toFixed(1)} MB`);
+    const res = await deliverBlob(blob, zipName, 'application/zip');
+    if (res === 'saved') { closeModal('backup-modal'); showToast(`Saved "${zipName}"`); }
+    else if (res === 'failed') showToast("Failed to save backup.");
+    return;
+  }
+
+  const payload = {
+    ...payloadBase,
+    version: BACKUP_VERSION,
+    apps: apps.map(a => ({ ...a })) // name, icon, tileStyle, order, launchQuery, files... everything stored
   };
 
   let jsonStr;
@@ -1560,33 +1649,62 @@ async function exportAllApps() {
     recordLog('BACKUP_ERR', `Could not serialise backup: ${err}`);
     return showToast("Failed to build backup.");
   }
-  const filename = `weblauncher-backup-${new Date().toISOString().split('T')[0]}.json`;
-  recordLog('BACKUP_EXPORT', `${apps.length} apps, ${appData ? Object.keys(appData.localStorage || {}).length : 0} saved settings, ${appData ? (appData.indexedDB || []).length : 0} app databases, ${(jsonStr.length / 1048576).toFixed(1)} MB`);
+  const filename = `weblauncher-backup-${day}.json`;
+  recordLog('BACKUP_EXPORT', `${stats}, ${(jsonStr.length / 1048576).toFixed(1)} MB`);
 
-  // 1) Share sheet (iOS "Save to Files")
-  if (navigator.share && navigator.canShare) {
-    try {
-      const file = new File([jsonStr], filename, { type: 'application/json' });
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        closeModal('backup-modal');
-        return showToast("Backup saved!");
-      }
-    } catch (err) { if (err && err.name === 'AbortError') return; }
+  const res = await deliverBlob(new Blob([jsonStr], { type: 'application/json' }), filename, 'application/json');
+  if (res === 'cancelled') return;
+  if (res === 'saved') { closeModal('backup-modal'); return showToast(`Saved "${filename}"`); }
+
+  // Clipboard as last resort
+  navigator.clipboard.writeText(jsonStr).then(() => showToast("Backup JSON copied to clipboard!")).catch(() => showToast("Failed to export backup."));
+}
+
+// Reads a backup file (.json v1-v3 or .zip v4) into { importedApps, appData, prefs }.
+async function readBackupFile(file) {
+  const buf = await file.arrayBuffer();
+  const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
+  const isZip = head[0] === 0x50 && head[1] === 0x4B; // "PK"
+
+  if (!isZip) {
+    let parsed;
+    try { parsed = JSON.parse(new TextDecoder().decode(buf)); } catch (_) { throw new Error("Invalid backup JSON file."); }
+    return {
+      importedApps: Array.isArray(parsed) ? parsed : (parsed && parsed.apps) || [],
+      appData: !Array.isArray(parsed) && parsed ? parsed.appData : null,
+      prefs: !Array.isArray(parsed) && parsed ? parsed.preferences : null
+    };
   }
 
-  // 2) Plain download
-  try {
-    const url = URL.createObjectURL(new Blob([jsonStr], { type: 'application/json' }));
-    const a = document.createElement('a'); a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    closeModal('backup-modal');
-    return showToast(`Saved "${filename}"`);
-  } catch (err) { recordLog('BACKUP_ERR', `Download failed: ${err}`); }
+  if (typeof zipMod.readZipEntries !== 'function') throw new Error("ZIP module unavailable.");
+  const raw = await zipMod.readZipEntries(buf);
+  if (!raw[BACKUP_MANIFEST]) throw new Error("This ZIP is not a WebLauncher backup (no " + BACKUP_MANIFEST + ").");
+  let manifest;
+  try { manifest = JSON.parse(new TextDecoder().decode(raw[BACKUP_MANIFEST])); } catch (_) { throw new Error("Backup manifest is corrupt."); }
 
-  // 3) Clipboard as last resort
-  navigator.clipboard.writeText(jsonStr).then(() => showToast("Backup JSON copied to clipboard!")).catch(() => showToast("Failed to export backup."));
+  const importedApps = [];
+  for (const meta of manifest.apps || []) {
+    const pkg = meta && meta.package && raw[meta.package];
+    if (!pkg) { recordLog('RESTORE_ERR', `Backup is missing "${meta && meta.package}" for "${meta && meta.name}"`); continue; }
+    const item = { ...meta };
+    delete item.package;
+    if (/\.zip$/i.test(meta.package)) {
+      const bytes = pkg;
+      item.files = await zipMod.parseZipBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      if (!item.entry || !item.files[item.entry]) {
+        const keys = Object.keys(item.files);
+        item.entry = keys.find(k => /^index\.html?$/i.test(k)) || keys.find(k => /\.html?$/i.test(k)) || keys[0];
+      }
+      item.code = item.files[item.entry] ? item.files[item.entry].content : '';
+    } else {
+      const html = new TextDecoder().decode(pkg);
+      item.entry = item.entry || 'index.html';
+      item.code = html;
+      item.files = { [item.entry]: { content: html, isBinary: false, type: 'text/html' } };
+    }
+    importedApps.push(item);
+  }
+  return { importedApps, appData: manifest.appData || null, prefs: manifest.preferences || null };
 }
 
 function backupHasAppData(d) {
@@ -1598,12 +1716,11 @@ async function handleBackupSelected(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
 
-  let parsed;
-  try { parsed = JSON.parse(await file.text()); } catch (_) { return showToast("Invalid backup JSON file."); }
-
-  const importedApps = Array.isArray(parsed) ? parsed : (parsed && parsed.apps) || [];
-  const appData = !Array.isArray(parsed) && parsed ? parsed.appData : null;
-  const prefs = !Array.isArray(parsed) && parsed ? parsed.preferences : null;
+  let importedApps, appData, prefs;
+  try { ({ importedApps, appData, prefs } = await readBackupFile(file)); } catch (err) {
+    recordLog('RESTORE_ERR', `Could not read backup: ${err?.stack || err}`);
+    return showToast(err && err.message ? err.message : "Invalid backup file.");
+  }
   if (!Array.isArray(importedApps) || (importedApps.length === 0 && !backupHasAppData(appData))) {
     return showToast("No valid apps found in backup file.");
   }
