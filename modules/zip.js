@@ -295,16 +295,71 @@ export function isMultiFileApp(app) {
   return !!(app && app.files && Object.keys(app.files).length > 1);
 }
 
+// -------------------------------------------------------------------------
+// APP META (icon, custom name, tile style) travels with exported apps so a re-import restores them.
+//   ZIP export  -> extra root file "weblauncher-app.json"
+//   HTML export -> trailing comment  <!--WEBLAUNCHER-META:base64-->
+// The import code strips both before the files are stored.
+// -------------------------------------------------------------------------
+export const APP_META_FILE = 'weblauncher-app.json';
+const META_COMMENT_RE = /\n?<!--WEBLAUNCHER-META:([A-Za-z0-9+/=]+)-->\s*$/;
+
+export function buildAppMeta(app) {
+  const meta = { weblauncher: 1, name: app.name || undefined };
+  if (app.icon) meta.icon = app.icon;
+  if (app.tileStyle) meta.tileStyle = app.tileStyle;
+  if (app.launchQuery) meta.launchQuery = app.launchQuery;
+  return meta;
+}
+
+function sanitizeMeta(m) {
+  if (!m || typeof m !== 'object') return null;
+  const out = {};
+  if (typeof m.name === 'string' && m.name.trim()) out.name = m.name.trim();
+  if (typeof m.icon === 'string' && m.icon.startsWith('data:')) out.icon = m.icon;
+  if (m.tileStyle && typeof m.tileStyle === 'object') out.tileStyle = m.tileStyle;
+  if (typeof m.launchQuery === 'string') out.launchQuery = m.launchQuery;
+  return Object.keys(out).length ? out : null;
+}
+
+// Removes the meta file from a launcher file map (in place) and returns the cleaned meta, or null.
+export function extractAppMeta(files) {
+  if (!files || typeof files !== 'object') return null;
+  const key = Object.keys(files).find(k => k === APP_META_FILE || k.endsWith('/' + APP_META_FILE));
+  if (!key) return null;
+  let meta = null;
+  try { meta = sanitizeMeta(JSON.parse(files[key].content)); } catch (_) {}
+  delete files[key];
+  return meta;
+}
+
+export function appendMetaComment(html, app) {
+  if (!app || !app.icon) return html;
+  const json = JSON.stringify(buildAppMeta(app));
+  return `${html}\n<!--WEBLAUNCHER-META:${bytesToBase64(new TextEncoder().encode(json))}-->\n`;
+}
+
+// Splits a trailing meta comment off an HTML string -> { html, meta }
+export function splitMetaComment(html) {
+  const m = typeof html === 'string' ? html.match(META_COMMENT_RE) : null;
+  if (!m) return { html, meta: null };
+  let meta = null;
+  try { meta = sanitizeMeta(JSON.parse(new TextDecoder().decode(base64ToBytes(m[1])))); } catch (_) {}
+  return { html: html.slice(0, m.index), meta };
+}
+
 // Every file of an app, with its original paths, as a ZIP (re-importable as-is).
-export async function buildAppZip(app) {
+// withMeta adds weblauncher-app.json so icon / name / tile style come back on import.
+export async function buildAppZip(app, { withMeta = true } = {}) {
   const entries = [];
   const seen = new Set();
   for (const [path, fileObj] of Object.entries(app.files || {})) {
     const name = safeZipPath(path);
-    if (!name || seen.has(name)) continue;
+    if (!name || seen.has(name) || name === APP_META_FILE) continue;
     seen.add(name);
     entries.push({ name, data: fileToBytes(fileObj) });
   }
+  if (withMeta) entries.push({ name: APP_META_FILE, data: new TextEncoder().encode(JSON.stringify(buildAppMeta(app))) });
   return buildZip(entries);
 }
 
