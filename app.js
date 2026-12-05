@@ -29,12 +29,54 @@ window.addEventListener('unhandledrejection', (e) => {
   recordLog('UNHANDLED_REJECTION', String(e.reason?.stack || e.reason || e));
 });
 
+// -------------------------------------------------------------------------
+// ANDROID FILE SAVING
+// The Android WebView can't download blob: links or use navigator.share for files, so on Android
+// exports are written to the app cache with @capacitor/filesystem and handed to the system share
+// sheet with @capacitor/share ("Save to Drive / Files", send to another app, ...).
+// Returns 'saved' | 'cancelled' | 'failed', or null when this isn't the Android app (use the web paths).
+// -------------------------------------------------------------------------
+function isAndroidApp() {
+  const cap = window.Capacitor;
+  return !!(cap && typeof cap.getPlatform === 'function' && cap.getPlatform() === 'android');
+}
+
+async function nativeSaveFile(blob, filename, mime) {
+  if (!isAndroidApp()) return null;
+  const P = window.Capacitor.Plugins || {};
+  if (!P.Filesystem || !P.Share) { recordLog('ANDROID_SAVE', 'Filesystem/Share plugins missing - falling back to web download'); return null; }
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error || new Error('read failed'));
+      r.readAsDataURL(blob);
+    });
+    const { uri } = await P.Filesystem.writeFile({ path: filename, data: String(dataUrl).split(',')[1] || '', directory: 'CACHE', recursive: true });
+    try {
+      await P.Share.share({ title: filename, files: [uri], dialogTitle: 'Save or send ' + filename });
+    } catch (err) {
+      if (/cancel/i.test(String(err && (err.message || err)))) return 'cancelled';
+      throw err;
+    }
+    return 'saved';
+  } catch (err) {
+    recordLog('ANDROID_SAVE_ERR', `${filename}: ${err && (err.stack || err.message) || err}`);
+    return 'failed';
+  }
+}
+window.__nativeSaveFile = nativeSaveFile;
+
 async function downloadAppLogs() {
   if (typeof loggerMod.downloadAppLogs === 'function') {
     try { return await loggerMod.downloadAppLogs(); } catch (_) {}
   }
   const text = fallbackLogs.join('\n') || 'No logs recorded.';
   const filename = `weblauncher-debug-${Date.now()}.log`;
+
+  const nat = await nativeSaveFile(new Blob([text], { type: 'text/plain' }), filename, 'text/plain');
+  if (nat === 'saved') return showToast('Debug log shared!');
+  if (nat === 'cancelled') return;
 
   if (navigator.share && navigator.canShare) {
     try {
@@ -239,7 +281,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-05d (export keeps icon, any import route)';
+const LAUNCHER_BUILD = '2026-12-05e (android build support)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -1523,6 +1565,8 @@ async function saveRename() {
 // Hands a finished file to the user: iOS share sheet ("Save to Files"), then a normal download.
 // Returns 'saved' | 'cancelled' | 'failed'.
 async function deliverBlob(blob, filename, mime) {
+  const nat = await nativeSaveFile(blob, filename, mime);
+  if (nat) return nat;
   if (navigator.share && navigator.canShare) {
     try {
       const file = new File([blob], filename, { type: mime });
@@ -2016,6 +2060,24 @@ async function boot() {
       });
     } catch (err) { recordLog('SHORTCUT_ERR', `Shortcut listener failed: ${err}`); }
   }
+
+  // Android hardware/gesture Back: close the running app or the open dialog first, then minimise
+  try {
+    const AppPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (isAndroidApp() && AppPlugin && typeof AppPlugin.addListener === 'function') {
+      AppPlugin.addListener('backButton', () => {
+        const rt = document.getElementById('runtime-modal');
+        if (rt && rt.style.display !== 'none' && rt.style.display !== '') {
+          if (typeof runtimeMod.exitApp === 'function') runtimeMod.exitApp();
+          return;
+        }
+        const open = Array.from(document.querySelectorAll('[id$="-modal"]')).filter(m => m.id !== 'runtime-modal' && m.style.display && m.style.display !== 'none');
+        if (open.length) { closeModal(open[open.length - 1].id); return; }
+        if (isEditMode) { const b = document.getElementById('edit-toggle-btn'); if (b) b.click(); return; }
+        if (typeof AppPlugin.minimizeApp === 'function') AppPlugin.minimizeApp(); else if (typeof AppPlugin.exitApp === 'function') AppPlugin.exitApp();
+      });
+    }
+  } catch (err) { recordLog('BACKBTN_ERR', String(err)); }
 
   recordLog('BUILD', `WebLauncher ${LAUNCHER_BUILD}`);
   recordLog('SMB_STATUS', window.Smb ? 'Native SMB plugin detected and ready.' : 'Native SMB plugin not available (in-browser or not compiled into host).');
