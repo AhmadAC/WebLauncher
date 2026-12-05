@@ -239,7 +239,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-05b (zip export + no empty-screen flash)';
+const LAUNCHER_BUILD = '2026-12-05c (export keeps icon)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -1261,7 +1261,7 @@ function openImportModal(updateId = null) {
   openModal('import-modal');
 }
 
-async function replaceAppFiles(id, appFiles, entryName) {
+async function replaceAppFiles(id, appFiles, entryName, meta = null) {
   const app = findApp(id);
   if (!app) return showToast("App to update was not found.");
   const name = app.name;
@@ -1271,6 +1271,7 @@ async function replaceAppFiles(id, appFiles, entryName) {
   app.entry = entryName;
   app.code = appFiles[entryName] ? appFiles[entryName].content : '';
   app.timestamp = Date.now(); // new version stamp -> iOS local server re-copies the files
+  if (meta && meta.icon) { previous.icon = app.icon; app.icon = meta.icon; } // exported icon comes back with the update
 
   try { await dbSaveApp(app); } catch (err) {
     Object.assign(app, previous);
@@ -1305,19 +1306,23 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
   const updateId = updateTargetId;
   updateTargetId = null;
 
+  // Icon / name / tile style that an earlier export packed alongside the files
+  const meta = typeof zipMod.extractAppMeta === 'function' ? zipMod.extractAppMeta(appFiles) : null;
+
   const fileKeys = appFiles && typeof appFiles === 'object' ? Object.keys(appFiles) : [];
   if (fileKeys.length === 0) return showToast("No usable files found.");
 
   let entryName = fileKeys.find(k => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm');
   if (!entryName) entryName = fileKeys.find(k => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm')) || fileKeys[0];
 
-  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName);
+  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, meta);
 
   let finalName = fallbackName || 'My App';
   if (appFiles[entryName] && !appFiles[entryName].isBinary && typeof appFiles[entryName].content === 'string') {
     const titleMatch = appFiles[entryName].content.match(/<title[^>]*>([^<]+)<\/title>/i);
     if (titleMatch && titleMatch[1].trim()) finalName = titleMatch[1].trim();
   }
+  if (meta && meta.name) finalName = meta.name;
 
   const newApp = {
     id: Date.now(),
@@ -1326,12 +1331,14 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
     entry: entryName,
     files: appFiles,
     code: appFiles[entryName] ? appFiles[entryName].content : '',
-    icon: null,
+    icon: (meta && meta.icon) || null,
     order: nextOrder(),
     timestamp: Date.now()
   };
   const defaultStyle = getDefaultTileStyle();
   if (defaultStyle) newApp.tileStyle = { ...defaultStyle };
+  if (meta && meta.tileStyle) newApp.tileStyle = { ...meta.tileStyle };
+  if (meta && meta.launchQuery) newApp.launchQuery = meta.launchQuery;
 
   try { await dbSaveApp(newApp); } catch (err) {
     recordLog('APP_SAVE_ERR', `Could not save "${finalName}": ${err}`);
@@ -1550,7 +1557,8 @@ async function exportSingleApp(event, id) {
     ? runtimeMod.getExportableCode(targetApp)
     : (targetApp.code || (targetApp.files && targetApp.files[targetApp.entry || 'index.html']?.content) || '');
   const safeFilename = `${base}.html`;
-  const res = await deliverBlob(new Blob([codeToExport], { type: 'text/html;charset=utf-8' }), safeFilename, 'text/html');
+  const withMeta = typeof zipMod.appendMetaComment === 'function' ? zipMod.appendMetaComment(codeToExport, targetApp) : codeToExport;
+  const res = await deliverBlob(new Blob([withMeta], { type: 'text/html;charset=utf-8' }), safeFilename, 'text/html');
   if (res === 'saved') showToast(`Saved "${safeFilename}"!`);
   else if (res === 'failed') showToast("Failed to export app.");
 }
@@ -1579,7 +1587,7 @@ async function buildBackupZip(payloadBase) {
     const meta = { ...app };
     delete meta.files; delete meta.code;
     if (zipMod.isMultiFileApp(app)) {
-      const blob = await zipMod.buildAppZip(app);
+      const blob = await zipMod.buildAppZip(app, { withMeta: false });
       meta.package = `apps/${base}.zip`;
       entries.push({ name: meta.package, data: new Uint8Array(await blob.arrayBuffer()) });
     } else {
@@ -1693,6 +1701,7 @@ async function readBackupFile(file) {
     if (/\.zip$/i.test(meta.package)) {
       const bytes = pkg;
       item.files = await zipMod.parseZipBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      if (typeof zipMod.extractAppMeta === 'function') zipMod.extractAppMeta(item.files);
       if (!item.entry || !item.files[item.entry]) {
         const keys = Object.keys(item.files);
         item.entry = keys.find(k => /^index\.html?$/i.test(k)) || keys.find(k => /\.html?$/i.test(k)) || keys[0];
@@ -1908,12 +1917,19 @@ function bindUIEvents() {
       if (!file) return;
       try {
         const content = await readSingleOrMultiFile(file);
+        let packedMeta = null;
+        if (typeof zipMod.splitMetaComment === 'function' && typeof content.content === 'string') {
+          const split = zipMod.splitMetaComment(content.content);
+          if (split.meta) { content.content = split.html; packedMeta = split.meta; }
+        }
         let appName = file.name.replace(/\.[^/.]+$/, "");
         if (content && typeof content.content === 'string') {
           const titleMatch = content.content.match(/<title[^>]*>([^<]+)<\/title>/i);
           if (titleMatch && titleMatch[1].trim()) appName = titleMatch[1].trim();
         }
-        await finalizeMultiFileApp({ 'index.html': content }, appName);
+        const single = { 'index.html': content };
+        if (packedMeta) single[zipMod.APP_META_FILE] = { content: JSON.stringify(packedMeta), isBinary: false, type: 'application/json' };
+        await finalizeMultiFileApp(single, appName);
       } catch (err) { recordLog('SINGLE_ERR', `File import failed: ${err}`); showToast("Error reading HTML file."); }
     };
   }
