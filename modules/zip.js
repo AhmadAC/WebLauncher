@@ -341,7 +341,8 @@ export function appendMetaComment(html, app) {
 
 // Splits a trailing meta comment off an HTML string -> { html, meta }
 export function splitMetaComment(html) {
-  const m = typeof html === 'string' ? html.match(META_COMMENT_RE) : null;
+  if (typeof html !== 'string' || html.lastIndexOf('<!--WEBLAUNCHER-META:') === -1) return { html, meta: null };
+  const m = html.match(META_COMMENT_RE);
   if (!m) return { html, meta: null };
   let meta = null;
   try { meta = sanitizeMeta(JSON.parse(new TextDecoder().decode(base64ToBytes(m[1])))); } catch (_) {}
