@@ -98,6 +98,7 @@ const SOLID_COLORS = [
 ];
 
 let apps = [];
+let appsLoaded = false; // false until the first DB read finishes, so the empty screen doesn't flash at launch
 let isEditMode = false;
 let appBeingRenamedId = null;
 let targetAppForIcon = null;
@@ -238,7 +239,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-05a (zip export + zip backup)';
+const LAUNCHER_BUILD = '2026-12-05b (zip export + no empty-screen flash)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -638,10 +639,10 @@ export function renderLauncher() {
   const plural = apps.length === 1 ? '' : 's';
 
   if (counter) {
-    counter.innerText = query ? `${visible.length} of ${apps.length}` : `${apps.length} App${plural}`;
+    counter.innerText = !appsLoaded ? '' : (query ? `${visible.length} of ${apps.length}` : `${apps.length} App${plural}`);
   }
   if (emptyState) {
-    emptyState.style.display = apps.length === 0 ? 'flex' : 'none';
+    emptyState.style.display = (appsLoaded && apps.length === 0) ? 'flex' : 'none';
   }
 
   const showNoResults = apps.length > 0 && visible.length === 0;
@@ -758,6 +759,7 @@ async function refreshApps() {
     showToast('Could not load saved apps.');
     apps = [];
   }
+  appsLoaded = true;
   try { await normalizeOrder(); } catch (err) { recordLog('ORDER_ERR', `Order normalize failed: ${err}`); }
   renderLauncher();
 }
