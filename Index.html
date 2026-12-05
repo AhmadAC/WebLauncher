@@ -237,7 +237,7 @@
   <input type="file" id="multifile-picker" multiple accept=".html,.htm,.js,.mjs,.css,.json,.png,.jpg,.jpeg,.svg,.gif,.wav,.mp3,.wasm,.zip" style="display:none;">
   <input type="file" id="zip-picker" accept=".zip,application/zip,application/x-zip-compressed" style="display:none;">
   <input type="file" id="single-picker" accept=".html,.htm,text/html,text/plain" style="display:none;">
-  <input type="file" id="backup-picker" accept=".json,application/json,text/plain" style="display:none;">
+  <input type="file" id="backup-picker" accept=".json,.zip,application/json,application/zip,application/x-zip-compressed,text/plain" style="display:none;">
   <!-- ICON PICKER (SVG or PNG; JPEG/WebP/GIF also accepted) -->
   <input type="file" id="icon-picker" accept=".svg,.png,.jpg,.jpeg,.webp,.gif,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" style="display:none;">
 
@@ -477,7 +477,7 @@
             <polyline points="17 8 12 3 7 8"></polyline>
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
-          <span>Restore Backup (.json)</span>
+          <span>Restore Backup (.zip / .json)</span>
         </button>
 
         <button type="button" id="btn-open-trash" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(255,159,10,0.15); border:1px solid rgba(255,159,10,0.4); color:#FF9F0A; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
