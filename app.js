@@ -239,7 +239,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-05c (export keeps icon)';
+const LAUNCHER_BUILD = '2026-12-05d (export keeps icon, any import route)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -1307,7 +1307,16 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
   updateTargetId = null;
 
   // Icon / name / tile style that an earlier export packed alongside the files
-  const meta = typeof zipMod.extractAppMeta === 'function' ? zipMod.extractAppMeta(appFiles) : null;
+  let meta = typeof zipMod.extractAppMeta === 'function' ? zipMod.extractAppMeta(appFiles) : null;
+  // An exported single-HTML app carries it as a trailing comment instead. Check here so every import
+  // route (HTML, multiple files, folder) restores it, not only the HTML picker.
+  if (!meta && appFiles && typeof zipMod.splitMetaComment === 'function') {
+    for (const f of Object.entries(appFiles)) {
+      if (!/\.html?$/i.test(f[0]) || f[1].isBinary || typeof f[1].content !== 'string') continue;
+      const split = zipMod.splitMetaComment(f[1].content);
+      if (split.meta) { f[1].content = split.html; meta = split.meta; break; }
+    }
+  }
 
   const fileKeys = appFiles && typeof appFiles === 'object' ? Object.keys(appFiles) : [];
   if (fileKeys.length === 0) return showToast("No usable files found.");
