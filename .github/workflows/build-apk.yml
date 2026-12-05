@@ -1,0 +1,130 @@
+name: "Build Android APK"
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Check out repository code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Step 2: Tooling (Capacitor 6 needs JDK 17; the Android SDK is preinstalled on ubuntu-latest)
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Step 3: Prepare package.json and web assets (same web root as the iOS build)
+      - name: Setup Web Directory & Dependencies
+        run: |
+          if [ ! -f package.json ]; then
+            npm init -y
+          fi
+
+          # Same plugins as iOS (Bluetooth LE, Text-to-Speech) plus:
+          #   @capacitor/app        - hardware Back button handling
+          #   @capacitor/filesystem + @capacitor/share - saving/sharing exports and logs (WebView can't download blobs)
+          npm install @capacitor/core@^6.0.0 @capacitor/cli@^6.0.0 @capacitor/android@^6.0.0 \
+            @capacitor/app@^6.0.0 @capacitor/filesystem@^6.0.0 @capacitor/share@^6.0.0 \
+            @capacitor-community/bluetooth-le@^6.0.0 @capacitor-community/text-to-speech@^5.1.0
+
+          mkdir -p www
+
+          # Support both Index.html and index.html naming
+          if [ -f Index.html ]; then
+            cp -f Index.html www/index.html
+          elif [ -f index.html ]; then
+            cp -f index.html www/index.html
+          fi
+
+          # Companion modules, service worker, assets and styles
+          cp -r *.css *.js assets modules www/ 2>/dev/null || true
+
+      # Step 4: Configure Capacitor + the Android project
+      - name: Configure Capacitor Android Platform
+        run: |
+          rm -rf android capacitor.config.json capacitor.config.ts
+
+          npx cap init "WebLauncher" "com.ahmadac.weblauncher" --web-dir "www"
+
+          # Serve the launcher from http://localhost (still a secure context, so the service worker that
+          # runs multi-file apps works) and allow plain-HTTP companion apps on the local network.
+          node -e "
+            const fs = require('fs');
+            const f = fs.existsSync('capacitor.config.json') ? 'capacitor.config.json' : null;
+            if (!f) { console.error('capacitor.config.json not found'); process.exit(1); }
+            const c = JSON.parse(fs.readFileSync(f, 'utf8'));
+            c.server = Object.assign({}, c.server, { androidScheme: 'http', cleartext: true });
+            c.android = Object.assign({}, c.android, { allowMixedContent: true });
+            fs.writeFileSync(f, JSON.stringify(c, null, 2));
+            console.log(fs.readFileSync(f, 'utf8'));
+          "
+
+          npx cap add android
+          npx cap sync android
+
+          # Permissions + cleartext traffic (BLE, camera for QR scanning, local-network access)
+          python3 - <<'PY'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+
+          perms = [
+            '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+            '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />',
+            '<uses-permission android:name="android.permission.CAMERA" />',
+            '<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+            '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+            '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
+            '<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+            '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+            '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+            '<uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />',
+            '<uses-feature android:name="android.hardware.camera" android:required="false" />',
+          ]
+          block = '\n    ' + '\n    '.join(x for x in perms if x.split('"')[1] not in s) + '\n'
+          s = s.replace('</manifest>', block + '</manifest>')
+
+          if 'usesCleartextTraffic' not in s:
+              s = s.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+
+          open(p, 'w', encoding='utf-8').write(s)
+          print(s)
+          PY
+
+      # Step 5: Build a debug-signed APK (installs directly, no keystore needed)
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      # Step 6: Collect the APK
+      - name: Package APK
+        run: |
+          mkdir -p build/APK
+          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
+          echo "Built: $APK"
+          cp "$APK" build/APK/WebLauncher.apk
+
+      # Step 7: Upload APK Artifact
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebLauncher-APK
+          path: build/APK/WebLauncher.apk
+          retention-days: 14
