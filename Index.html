@@ -7,8 +7,13 @@
   
   <!-- Capacitor Native Runtime Bridge -->
   <script src="capacitor.js"></script>
+  <script>try{if(/Android/i.test(navigator.userAgent))document.documentElement.classList.add('is-android');}catch(e){}</script>
 
   <style>
+    /* Android has no notch/island: the iPhone-sized black bars only waste space, so apps get the full area. */
+    html.is-android body { padding-top: 10px !important; padding-bottom: max(env(safe-area-inset-bottom, 0px), 8px) !important; }
+    html.is-android #runtime-safe-top { height: 0 !important; }
+    html.is-android #runtime-safe-bottom { height: 0 !important; }
     *, ::before, ::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: #334155; margin: 0; padding: 0; }
     html, body { height: 100%; width: 100%; }
     body {
