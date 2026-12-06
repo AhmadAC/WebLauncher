@@ -7,6 +7,13 @@ export function setupFloatingMenu() {
   const menuExpanded = document.getElementById('menu-expanded');
   const runtimeIframe = document.getElementById('runtime-iframe');
 
+  // Android: no black top bar any more, so park the pill on the right edge where it covers the least UI.
+  if (document.documentElement.classList.contains('is-android')) {
+    floatingContainer.style.top = '42%';
+    floatingContainer.style.left = 'auto';
+    floatingContainer.style.right = '8px';
+  }
+
   let isDragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
