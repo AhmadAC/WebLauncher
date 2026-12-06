@@ -281,7 +281,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-06b (android full-screen layout)';
+const LAUNCHER_BUILD = '2026-12-06c (folder links)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
@@ -2053,10 +2053,18 @@ async function boot() {
 
   if (typeof shortcutsMod.listenForShortcuts === 'function') {
     try {
-      shortcutsMod.listenForShortcuts((id) => {
+      shortcutsMod.listenForShortcuts((id, params) => {
         const a = findApp(id);
-        if (a) safeLaunchApp(a);
-        else showToast('Shortcut app not found');
+        if (!a) { showToast('Shortcut app not found'); return; }
+        const hasParams = params && Object.keys(params).length > 0;
+        const running = typeof runtimeMod.getCurrentRunningApp === 'function' ? runtimeMod.getCurrentRunningApp() : null;
+        if (hasParams && running && String(running.id) === String(a.id)) {
+          // already open: just tell it where to go (e.g. which folder)
+          if (typeof runtimeMod.deliverLaunchParams === 'function') runtimeMod.deliverLaunchParams(params);
+          return;
+        }
+        if (hasParams && typeof runtimeMod.setPendingLaunch === 'function') runtimeMod.setPendingLaunch(a.id, params);
+        safeLaunchApp(a);
       });
     } catch (err) { recordLog('SHORTCUT_ERR', `Shortcut listener failed: ${err}`); }
   }
