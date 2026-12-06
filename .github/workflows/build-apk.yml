@@ -77,6 +77,39 @@ jobs:
           npx cap add android
           npx cap sync android
 
+          # Android WebViews don't route service-worker requests through Capacitor's local server by
+          # default, so the SW that serves multi-file / WASM apps can't load. Hook it up natively.
+          MAIN=$(find android/app/src/main/java -name MainActivity.java | head -1)
+          echo "Patching $MAIN"
+          cat > "$MAIN" <<'JAVA'
+          package com.ahmadac.weblauncher;
+
+          import android.os.Bundle;
+          import android.webkit.ServiceWorkerClient;
+          import android.webkit.ServiceWorkerController;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              try {
+                ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+                  @Override
+                  public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                    return getBridge().getLocalServer().shouldInterceptRequest(request);
+                  }
+                });
+              } catch (Throwable t) {
+                android.util.Log.w("WebLauncher", "ServiceWorker hook failed: " + t);
+              }
+            }
+          }
+          JAVA
+          sed -i 's/^          //' "$MAIN"
+
           # Permissions + cleartext traffic (BLE, camera for QR scanning, local-network access)
           python3 - <<'PY'
           import re
