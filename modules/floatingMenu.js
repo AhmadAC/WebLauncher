@@ -13,6 +13,17 @@ export function setupFloatingMenu() {
   let initialLeft = 0;
   let initialTop = 0;
   let hasMoved = false;
+  let lastToggleAt = 0;
+
+  // Android/Chrome synthesizes a delayed click after pointerup. When the pill expands on pointerup,
+  // that click lands on whichever button appeared under the finger (e.g. Exit). Swallow it.
+  const swallowGhostClick = (e) => {
+    if (Date.now() - lastToggleAt < 450) { e.stopPropagation(); e.preventDefault(); }
+  };
+  floatingContainer.addEventListener('click', swallowGhostClick, true);
+  floatingContainer.addEventListener('touchend', (e) => {
+    if (Date.now() - lastToggleAt < 450 && e.cancelable) e.preventDefault();
+  }, { passive: false });
 
   floatingContainer.addEventListener('pointerdown', (e) => {
     if (e.target.closest('button')) return;
@@ -37,7 +48,7 @@ export function setupFloatingMenu() {
     const dx = e.clientX - dragStartX;
     const dy = e.clientY - dragStartY;
 
-    if (!hasMoved && Math.hypot(dx, dy) > 4) {
+    if (!hasMoved && Math.hypot(dx, dy) > 8) {
       hasMoved = true;
     }
 
@@ -77,6 +88,7 @@ export function setupFloatingMenu() {
   floatingContainer.addEventListener('pointercancel', finishDrag);
 
   function toggleFloatingMenu() {
+    lastToggleAt = Date.now();
     if (menuExpanded.style.display === 'none' || menuExpanded.style.display === '') {
       menuPill.style.display = 'none';
       menuExpanded.style.display = 'flex';
