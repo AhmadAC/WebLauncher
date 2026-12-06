@@ -4,6 +4,7 @@
 // =========================================================================
 import { recordLog } from './logger.js';
 import { saveAppToDB } from './db.js';
+import { shortcutUrl, liveContainerUrl, getLcBundle, setLcBundle } from './shortcuts.js';
 
 let activeBlobUrls = [];
 let currentRunningApp = null;
@@ -205,6 +206,54 @@ window.addEventListener('message', (ev) => {
   if (f && ev.source === f.contentWindow) recordLog(String(d.level || 'APP'), String(d.msg || ''));
 });
 
+
+// -------------------------------------------------------------------------
+// LINKS INTO APPS: weblauncher://launch?app=<id>&key=value... opens the app and hands it the extra
+// key/values (e.g. Open Files gets {conn, path} to jump straight to a folder). The app asks for them
+// when it has started ({__wlshortcut, op:'get-launch'}); if it is already running they are pushed.
+// The same channel lets an app build such links for itself (op 'make-link').
+// -------------------------------------------------------------------------
+let pendingLaunch = null;   // { id, params, ts }
+const PENDING_TTL_MS = 60000;
+
+export function setPendingLaunch(id, params) {
+  pendingLaunch = params && Object.keys(params).length ? { id: String(id), params, ts: Date.now() } : null;
+}
+
+export function deliverLaunchParams(params) {
+  const f = document.getElementById('runtime-iframe');
+  try { f && f.contentWindow && f.contentWindow.postMessage({ __wlshortcutr: 1, op: 'launch', params }, '*'); } catch (e) { /* ignore */ }
+}
+
+window.addEventListener('message', async (ev) => {
+  const d = ev.data;
+  if (!d || !d.__wlshortcut) return;
+  const f = document.getElementById('runtime-iframe');
+  if (!f || ev.source !== f.contentWindow) return;
+  const reply = (m) => { try { ev.source.postMessage(Object.assign({ __wlshortcutr: 1, id: d.id, op: d.op }, m), '*'); } catch (e) { /* ignore */ } };
+  const app = currentRunningApp;
+  try {
+    if (d.op === 'get-launch') {
+      const p = pendingLaunch;
+      if (p && app && p.id === String(app.id) && Date.now() - p.ts < PENDING_TTL_MS) { pendingLaunch = null; return reply({ ok: true, params: p.params }); }
+      return reply({ ok: true, params: null });
+    }
+    if (!app) return reply({ error: 'no app running' });
+    if (d.op === 'make-link') {
+      const base = getLcBundle();
+      const params = d.params && typeof d.params === 'object' ? d.params : {};
+      return reply({ ok: true, appId: String(app.id), base, direct: shortcutUrl(app.id, params), lc: base ? liveContainerUrl(app.id, base, params) : '' });
+    }
+    if (d.op === 'set-base') { setLcBundle(String(d.value || '').trim()); return reply({ ok: true }); }
+    if (d.op === 'open-link') {
+      const LL = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LaunchLink;
+      if (LL && typeof LL.openExternal === 'function') { await LL.openExternal({ url: String(d.url || '') }); return reply({ ok: true }); }
+      return reply({ error: 'Opening links needs the iOS app' });
+    }
+  } catch (e) {
+    reply({ error: (e && (e.message || e.errorMessage)) || String(e) });
+  }
+});
 
 // -------------------------------------------------------------------------
 // NATIVE PLUGIN BRIDGE for apps on the native loopback server (cross-origin iframe, so they cannot reach
