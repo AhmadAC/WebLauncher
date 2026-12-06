@@ -281,7 +281,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-05e (android build support)';
+const LAUNCHER_BUILD = '2026-12-06a (android wasm + menu fix)';
 const FOLDER_MAX_FILES = 5000;
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
