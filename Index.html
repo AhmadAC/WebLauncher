@@ -86,6 +86,20 @@
     .import-card-btn:hover { background: rgba(255, 255, 255, 0.14); }
     .import-card-btn:active { transform: scale(0.98); }
 
+    /* Update mode switch (Merge / Replace all) */
+    .mode-btn {
+      flex: 1;
+      padding: 9px 10px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: rgba(255, 255, 255, 0.75);
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mode-btn.active { background: #0A84FF; border-color: #0A84FF; color: white; }
+
     /* Search bar */
     #search-input { -webkit-appearance: none; appearance: none; user-select: text; -webkit-user-select: text; }
     #search-input::-webkit-search-cancel-button,
@@ -235,7 +249,7 @@
   <!-- FILE PICKERS -->
   <input type="file" id="folder-picker" webkitdirectory directory multiple style="display:none;">
   <input type="file" id="multifile-picker" multiple accept=".html,.htm,.js,.mjs,.css,.json,.png,.jpg,.jpeg,.svg,.gif,.wav,.mp3,.wasm,.zip" style="display:none;">
-  <input type="file" id="zip-picker" accept=".zip,application/zip,application/x-zip-compressed" style="display:none;">
+  <input type="file" id="zip-picker" multiple accept=".zip,application/zip,application/x-zip-compressed" style="display:none;">
   <input type="file" id="single-picker" accept=".html,.htm,text/html,text/plain" style="display:none;">
   <input type="file" id="backup-picker" accept=".json,application/json,text/plain" style="display:none;">
   <!-- ICON PICKER (SVG or PNG; JPEG/WebP/GIF also accepted) -->
@@ -261,6 +275,14 @@
 
       <div id="import-update-note" style="display:none; padding:10px 12px; border-radius:12px; background:rgba(255,159,10,0.12); border:1px solid rgba(255,159,10,0.35); color:#FFD60A; font-size:0.72rem; line-height:1.4;"></div>
 
+      <div id="import-update-mode" style="display:none; flex-direction:column; gap:8px;">
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="mode-btn" data-mode="merge">Merge</button>
+          <button type="button" class="mode-btn" data-mode="replace">Replace all</button>
+        </div>
+        <div id="import-update-help" style="font-size:0.7rem; line-height:1.4; color:rgba(255,255,255,0.55);"></div>
+      </div>
+
       <div style="display:flex; flex-direction:column; gap:10px;">
         <button type="button" class="import-card-btn" data-picker="folder-picker">
           <div style="width:36px; height:36px; border-radius:10px; background:rgba(56,189,248,0.2); display:flex; align-items:center; justify-content:center; color:#38bdf8; flex-shrink:0;">
@@ -269,8 +291,8 @@
             </svg>
           </div>
           <div>
-            <div style="font-size:0.85rem; font-weight:700;">Import Entire Folder</div>
-            <div style="font-size:0.7rem; color:rgba(255,255,255,0.5);">Picks a folder with index.html, JS, and CSS</div>
+            <div style="font-size:0.85rem; font-weight:700;">Import Folder(s)</div>
+            <div style="font-size:0.7rem; color:rgba(255,255,255,0.5);">One or more folders with index.html, JS, and CSS</div>
           </div>
         </button>
 
@@ -283,8 +305,8 @@
             </svg>
           </div>
           <div>
-            <div style="font-size:0.85rem; font-weight:700;">Import ZIP Archive</div>
-            <div style="font-size:0.7rem; color:rgba(255,255,255,0.5);">Great for iOS Files app (.zip bundle)</div>
+            <div style="font-size:0.85rem; font-weight:700;">Import ZIP Archive(s)</div>
+            <div style="font-size:0.7rem; color:rgba(255,255,255,0.5);">Pick one or several .zip files from the Files app</div>
           </div>
         </button>
 

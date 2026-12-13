@@ -19,6 +19,7 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
     public let jsName = "DeviceFiles"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "pickFolder", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickFolders", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "listRoots", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeRoot", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise),
@@ -39,6 +40,7 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
     private var accessed: [String: URL] = [:]
     private var uploads: [String: URL] = [:]
     private var pendingPick: CAPPluginCall?
+    private var pendingMulti = false
     private let work = DispatchQueue(label: "devicefiles.work", qos: .userInitiated, attributes: .concurrent)
 
     // MARK: - Stored roots
@@ -151,15 +153,23 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         return top
     }
 
-    @objc func pickFolder(_ call: CAPPluginCall) {
+    /// Single folder -> { root, name }
+    @objc func pickFolder(_ call: CAPPluginCall) { presentFolderPicker(call, multi: false) }
+
+    /// One or more folders at once -> { roots: [{ root, name }] }. Lets the web UI open several
+    /// folders in one go (the Files picker allows ticking several folders in the same location).
+    @objc func pickFolders(_ call: CAPPluginCall) { presentFolderPicker(call, multi: true) }
+
+    private func presentFolderPicker(_ call: CAPPluginCall, multi: Bool) {
         DispatchQueue.main.async {
             guard let vc = self.topViewController() else { call.reject("No view controller available"); return }
             if let old = self.pendingPick { old.reject("cancelled"); self.bridge?.releaseCall(old) }
             self.bridge?.saveCall(call)
             self.pendingPick = call
+            self.pendingMulti = multi
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
             picker.delegate = self
-            picker.allowsMultipleSelection = false
+            picker.allowsMultipleSelection = multi
             picker.modalPresentationStyle = .formSheet
             vc.present(picker, animated: true)
 
@@ -175,17 +185,13 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         }
     }
 
-    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let call = pendingPick else { return }
-        pendingPick = nil
-        defer { bridge?.releaseCall(call) }
-        guard let url = urls.first else { call.reject("cancelled"); return }
+    /// Registers one picked folder (security scope + persistent bookmark) -> (id, name).
+    private func registerPicked(_ url: URL) throws -> (String, String) {
         // Returns false for folders inside this app's own container ("On My iPhone › WebLauncher"),
         // which need no security scope and are still readable, so don't treat false as a failure.
         let scoped = url.startAccessingSecurityScopedResource()
         guard scoped || FileManager.default.isReadableFile(atPath: url.path) else {
-            call.reject("iOS did not grant access to that folder")
-            return
+            throw DFError("iOS did not grant access to that folder")
         }
         do {
             let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -194,16 +200,47 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
             roots[id] = ["name": url.lastPathComponent, "bookmark": data]
             saveRoots(roots)
             lock.lock(); accessed[id] = url; lock.unlock()
-            call.resolve(["root": id, "name": url.lastPathComponent])
+            return (id, url.lastPathComponent)
         } catch {
             if scoped { url.stopAccessingSecurityScopedResource() }
-            call.reject(error.localizedDescription)
+            throw error
         }
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let call = pendingPick else { return }
+        let multi = pendingMulti
+        pendingPick = nil
+        pendingMulti = false
+        defer { bridge?.releaseCall(call) }
+        guard !urls.isEmpty else { call.reject("cancelled"); return }
+        if !multi {
+            do {
+                let (id, name) = try registerPicked(urls[0])
+                call.resolve(["root": id, "name": name])
+            } catch {
+                call.reject(error.localizedDescription)
+            }
+            return
+        }
+        var picked: [[String: Any]] = []
+        var lastError: Error?
+        for url in urls {
+            do {
+                let (id, name) = try registerPicked(url)
+                picked.append(["root": id, "name": name])
+            } catch {
+                lastError = error
+            }
+        }
+        if picked.isEmpty { call.reject(lastError?.localizedDescription ?? "iOS did not grant access to those folders"); return }
+        call.resolve(["roots": picked])
     }
 
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         guard let call = pendingPick else { return }
         pendingPick = nil
+        pendingMulti = false
         call.reject("cancelled")
         bridge?.releaseCall(call)
     }
@@ -347,12 +384,25 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
         }
     }
 
+    /// overwrite = true lets a FILE replace an existing FILE at the destination (used by "Merge & Replace").
+    /// It never deletes a folder: when both sides are folders the web UI merges them item by item.
+    private func checkDestination(_ dst: URL, src: URL, overwrite: Bool) throws -> Bool {
+        let fm = FileManager.default
+        var dstIsDir: ObjCBool = false
+        guard fm.fileExists(atPath: dst.path, isDirectory: &dstIsDir) else { return false }
+        var srcIsDir: ObjCBool = false
+        _ = fm.fileExists(atPath: src.path, isDirectory: &srcIsDir)
+        if overwrite && !dstIsDir.boolValue && !srcIsDir.boolValue { return true }
+        throw DFError("An item with that name already exists (exists)")
+    }
+
     @objc func move(_ call: CAPPluginCall) {
+        let overwrite = call.getBool("overwrite") ?? false
         run(call) {
             let src = try self.resolve(call, pathKey: "from")
             let dst = try self.resolve(call, pathKey: "to")
             let fm = FileManager.default
-            if fm.fileExists(atPath: dst.path) { throw DFError("An item with that name already exists (exists)") }
+            let replacing = try self.checkDestination(dst, src: src, overwrite: overwrite)
             try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
             var coordErr: NSError?
             var failure: Error?
@@ -361,7 +411,10 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
                 writingItemAt: dst, options: .forReplacing,
                 error: &coordErr
             ) { s, d in
-                do { try fm.moveItem(at: s, to: d) } catch { failure = error }
+                do {
+                    if replacing && fm.fileExists(atPath: d.path) { try fm.removeItem(at: d) }
+                    try fm.moveItem(at: s, to: d)
+                } catch { failure = error }
             }
             if let e = coordErr { throw e }
             if let f = failure { throw f }
@@ -370,14 +423,18 @@ public class DeviceFilesPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDel
     }
 
     @objc func copy(_ call: CAPPluginCall) {
+        let overwrite = call.getBool("overwrite") ?? false
         run(call) {
             let src = try self.resolve(call, pathKey: "from")
             let dst = try self.resolve(call, pathKey: "to")
             let fm = FileManager.default
-            if fm.fileExists(atPath: dst.path) { throw DFError("An item with that name already exists (exists)") }
+            let replacing = try self.checkDestination(dst, src: src, overwrite: overwrite)
             try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try self.coordRead(src) { s in
-                try self.coordWrite(dst, options: .forReplacing) { d in try fm.copyItem(at: s, to: d) }
+            try self.coordRead(src) { (s: URL) -> Void in
+                try self.coordWrite(dst, options: .forReplacing) { (d: URL) -> Void in
+                    if replacing && fm.fileExists(atPath: d.path) { try fm.removeItem(at: d) }
+                    try fm.copyItem(at: s, to: d)
+                }
             }
             return nil
         }

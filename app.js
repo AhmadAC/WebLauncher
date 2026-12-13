@@ -237,8 +237,142 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-11-30b (native folder import v2)';
+const LAUNCHER_BUILD = '2026-12-12 (merge update + multi zip/folder import)';
 const FOLDER_MAX_FILES = 5000;
+
+// -------------------------------------------------------------------------
+// MERGE / MULTI-SOURCE HELPERS
+// "Update" used to throw away every file of the app and write only what was picked, so a ZIP holding just the
+// changed scripts deleted everything else. The default is now MERGE: picked files overwrite same-named files,
+// new files are added and everything else is kept. "Replace all" is still available for a clean swap.
+// -------------------------------------------------------------------------
+const UPDATE_MODE_KEY = 'wl_update_mode';
+
+function getUpdateMode() {
+  try { return localStorage.getItem(UPDATE_MODE_KEY) === 'replace' ? 'replace' : 'merge'; } catch (_) { return 'merge'; }
+}
+
+function setUpdateMode(mode) {
+  try { localStorage.setItem(UPDATE_MODE_KEY, mode === 'replace' ? 'replace' : 'merge'); } catch (_) {}
+}
+
+// Layer `incoming` over `base`. Paths match case-insensitively (iOS file systems are case-insensitive) and keep
+// the base spelling, so a new "index.html" lands on an existing "Index.html" instead of becoming a duplicate.
+function mergeFileTrees(base, incoming) {
+  const out = { ...(base || {}) };
+  const byLower = new Map(Object.keys(out).map((k) => [k.toLowerCase(), k]));
+  const touched = new Set();
+  let added = 0;
+  for (const [path, entry] of Object.entries(incoming || {})) {
+    const key = byLower.get(path.toLowerCase());
+    if (key !== undefined) { out[key] = entry; touched.add(key); }
+    else { out[path] = entry; byLower.set(path.toLowerCase(), path); added++; touched.add(path); }
+  }
+  const baseCount = Object.keys(base || {}).length;
+  const replaced = touched.size - added;
+  return { files: out, added, replaced, kept: Math.max(0, baseCount - replaced) };
+}
+
+function layerSources(sources) {
+  let files = {};
+  for (const src of sources) files = mergeFileTrees(files, src.files).files;
+  return files;
+}
+
+function pickEntryName(files) {
+  const keys = Object.keys(files);
+  return keys.find((k) => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm')
+    || keys.find((k) => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm'))
+    || keys[0];
+}
+
+// A ZIP or folder usually wraps everything in one top-level folder ("MyApp/index.html"), which normalizeFileTree
+// strips. A PATCH that holds just one real sub-folder ("modules/db.js") must keep that folder, though. While
+// merging into an app, only strip the wrapper when that makes more paths line up with the app's existing files.
+function normalizeSource(files) {
+  const stripped = zipMod.normalizeFileTree(files);
+  const target = updateTargetId != null ? findApp(updateTargetId) : null;
+  if (!target || !target.files || stripped === files || getUpdateMode() !== 'merge') return stripped;
+  const have = new Set(Object.keys(target.files).map((k) => k.toLowerCase()));
+  const score = (tree) => Object.keys(tree).reduce((n, k) => n + (have.has(k.toLowerCase()) ? 1 : 0), 0);
+  const withWrapper = score(files), withoutWrapper = score(stripped);
+  if (withWrapper !== withoutWrapper) return withWrapper > withoutWrapper ? files : stripped;
+  const root = Object.keys(files)[0].split('/')[0].toLowerCase() + '/';
+  const rootExists = Object.keys(target.files).some((k) => k.toLowerCase().startsWith(root));
+  return rootExists ? files : stripped;
+}
+
+function byLastModified(a, b) { return (a.lastModified || 0) - (b.lastModified || 0); }
+
+async function readZipSource(file) {
+  if (typeof zipMod.parseZipBuffer !== 'function' || typeof zipMod.normalizeFileTree !== 'function') throw new Error('ZIP module unavailable');
+  let tree;
+  try { tree = await zipMod.parseZipBuffer(await file.arrayBuffer()); }
+  catch (err) { throw new Error(`${file.name}: ${err && err.message || err}`); }
+  return { name: file.name.replace(/\.[^/.]+$/, ''), files: normalizeSource(tree) };
+}
+
+// Small in-app choice dialog (native confirm() only has two buttons).
+function askChoice({ title, message = '', choices }) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed; inset:0; z-index:90; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.75); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);';
+    const panel = document.createElement('div');
+    panel.className = 'glass-panel';
+    panel.style.cssText = 'width:100%; max-width:340px; border-radius:24px; padding:20px; display:flex; flex-direction:column; gap:12px;';
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    heading.style.cssText = 'font-size:1rem; font-weight:700; color:white;';
+    panel.append(heading);
+    if (message) {
+      const p = document.createElement('p');
+      p.textContent = message;
+      p.style.cssText = 'font-size:0.75rem; line-height:1.45; color:rgba(255,255,255,0.65);';
+      panel.append(p);
+    }
+    const done = (v) => { overlay.remove(); resolve(v); };
+    for (const c of choices) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = c.label;
+      b.style.cssText = `padding:11px; border-radius:12px; font-size:0.8rem; font-weight:600; color:white; cursor:pointer; background:${c.primary ? '#0A84FF' : 'rgba(255,255,255,0.1)'};`;
+      b.onclick = () => done(c.value);
+      panel.append(b);
+    }
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.style.cssText = 'padding:9px; font-size:0.75rem; font-weight:600; color:rgba(255,255,255,0.6); cursor:pointer;';
+    cancel.onclick = () => done(null);
+    panel.append(cancel);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
+    overlay.append(panel);
+    document.body.append(overlay);
+  });
+}
+
+// sources: [{ name, files }] in the order they should be layered (later ones win).
+//  - updating an app: every source is layered, then merged into (or swapped for) the app's files
+//  - new import of several sources: install each as its own app, or combine them into one
+async function ingestSources(sources, fallbackName = 'My App') {
+  sources = (sources || []).filter((src) => src && src.files && Object.keys(src.files).length);
+  if (!sources.length) { updateTargetId = null; return showToast('No usable files found.'); }
+  if (sources.length === 1) return finalizeMultiFileApp(sources[0].files, sources[0].name || fallbackName);
+  if (updateTargetId != null) return finalizeMultiFileApp(layerSources(sources), sources[0].name || fallbackName);
+
+  const choice = await askChoice({
+    title: `${sources.length} items selected`,
+    message: 'Install each one as its own app, or combine them into a single app? When combining, files from later items replace same-named files from earlier ones.',
+    choices: [
+      { label: 'Install each as its own app', value: 'separate', primary: true },
+      { label: 'Combine into one app', value: 'combine' },
+    ],
+  });
+  if (!choice) return;
+  if (choice === 'combine') return finalizeMultiFileApp(layerSources(sources), sources[0].name || fallbackName);
+  for (const src of sources) await finalizeMultiFileApp(src.files, src.name || fallbackName);
+}
+
 const FOLDER_READ_CHUNK = 3 * 1024 * 1024; // multiple of 3 so base64 chunks concatenate cleanly
 
 function getNativeDeviceFiles() {
@@ -273,56 +407,81 @@ function nativeB64ToEntry(path, b64) {
   return { content: new TextDecoder('utf-8').decode(bytes), isBinary: false, type: mime };
 }
 
+async function pickNativeFolders(DF) {
+  // pickFolders (several folders at once) needs the rebuilt iOS app; fall back to one folder on an older build.
+  if (typeof DF.pickFolders === 'function') {
+    try {
+      const res = await DF.pickFolders();
+      return (res && res.roots) || [];
+    } catch (err) {
+      if (!/unimplemented|not implemented/i.test(String(err && err.message || err))) throw err;
+    }
+  }
+  const one = await DF.pickFolder();
+  return one && one.root ? [one] : [];
+}
+
+async function readNativeFolder(DF, root, name) {
+  const entries = [];
+  const walk = async (dir, depth) => {
+    if (depth > 16) return;
+    const res = await DF.list({ root, path: dir });
+    for (const k of (res && res.entries) || []) {
+      if (skipFolderEntry(k.name)) continue;
+      const path = dir ? `${dir}/${k.name}` : k.name;
+      if (k.isDir) await walk(path, depth + 1);
+      else entries.push({ path, size: Number(k.size) || 0 });
+      if (entries.length > FOLDER_MAX_FILES) throw new Error(`folder has more than ${FOLDER_MAX_FILES} files`);
+    }
+  };
+  await walk('', 0);
+  if (!entries.length) return null;
+
+  let files = {};
+  let done = 0;
+  for (const e of entries) {
+    files[e.path] = nativeB64ToEntry(e.path, await readNativeFileB64(DF, root, e.path, e.size));
+    done++;
+    if (entries.length > 20 && done % 10 === 0) showToast(`Reading "${name}"... ${done}/${entries.length}`);
+  }
+  files = normalizeSource(files);
+  recordLog('FOLDER_READ', `${name}: ${entries.length} files, ${(entries.reduce((n, e) => n + e.size, 0) / 1048576).toFixed(1)} MB`);
+  return files;
+}
+
 async function importFolderNative(DF) {
-  let root, name;
+  let picked = [];
   recordLog('FOLDER_PICKER_OPEN', 'Asking iOS to show the folder picker');
   try {
-    ({ root, name } = await DF.pickFolder());
+    picked = await pickNativeFolders(DF);
   } catch (err) {
     const msg = String(err && err.message || err);
-    if (/^cancel/i.test(msg)) { updateTargetId = null; recordLog('FOLDER_PICKER_CANCEL', 'Folder picker closed without a selection'); return; }
     updateTargetId = null;
+    if (/^cancel/i.test(msg)) { recordLog('FOLDER_PICKER_CANCEL', 'Folder picker closed without a selection'); return; }
     recordLog('FOLDER_ERR', `Folder picker failed: ${msg}`);
     return showToast("Couldn't open the folder picker. Try ZIP or Select Multiple Files.");
   }
-  if (!root) return;
-  name = name || 'My App';
-  showToast(`Reading "${name}"...`);
-  recordLog('FOLDER_PICKED', `Native folder picked: ${name}`);
+  if (!picked.length) { updateTargetId = null; return; }
+  recordLog('FOLDER_PICKED', `Native folders picked: ${picked.map((p) => p.name).join(', ')}`);
 
   try {
-    const entries = [];
-    const walk = async (dir, depth) => {
-      if (depth > 16) return;
-      const res = await DF.list({ root, path: dir });
-      for (const k of (res && res.entries) || []) {
-        if (skipFolderEntry(k.name)) continue;
-        const path = dir ? `${dir}/${k.name}` : k.name;
-        if (k.isDir) await walk(path, depth + 1);
-        else entries.push({ path, size: Number(k.size) || 0 });
-        if (entries.length > FOLDER_MAX_FILES) throw new Error(`folder has more than ${FOLDER_MAX_FILES} files`);
-      }
-    };
-    await walk('', 0);
-    if (!entries.length) throw new Error('folder is empty');
-
-    let files = {};
-    let done = 0;
-    for (const e of entries) {
-      files[e.path] = nativeB64ToEntry(e.path, await readNativeFileB64(DF, root, e.path, e.size));
-      done++;
-      if (entries.length > 20 && done % 10 === 0) showToast(`Reading "${name}"... ${done}/${entries.length}`);
+    const sources = [];
+    for (const { root, name: rawName } of picked) {
+      const name = rawName || 'My App';
+      showToast(`Reading "${name}"...`);
+      const files = await readNativeFolder(DF, root, name);
+      if (!files) { recordLog('FOLDER_EMPTY', `Skipped empty folder: ${name}`); continue; }
+      sources.push({ name, files });
     }
-    if (typeof zipMod.normalizeFileTree === 'function') files = zipMod.normalizeFileTree(files);
-    recordLog('FOLDER_READ', `${name}: ${entries.length} files, ${(entries.reduce((n, e) => n + e.size, 0) / 1048576).toFixed(1)} MB`);
-    await finalizeMultiFileApp(files, name);
+    if (!sources.length) throw new Error('folder is empty');
+    await ingestSources(sources);
   } catch (err) {
     updateTargetId = null;
-    recordLog('FOLDER_ERR', `Folder import failed (${name}): ${err && err.stack || err}`);
+    recordLog('FOLDER_ERR', `Folder import failed: ${err && err.stack || err}`);
     showToast(`Error importing folder: ${err && err.message || err}`);
   } finally {
     // The pick is one-off: don't leave it in the saved-locations list the plugin keeps.
-    try { if (typeof DF.removeRoot === 'function') await DF.removeRoot({ root }); } catch (_) {}
+    for (const p of picked) { try { if (typeof DF.removeRoot === 'function') await DF.removeRoot({ root: p.root }); } catch (_) {} }
   }
 }
 
@@ -1251,22 +1410,55 @@ function openImportModal(updateId = null) {
   const note = document.getElementById('import-update-note');
   if (note) {
     note.textContent = app
-      ? 'Pick the new version below. Its files replace the current ones; the name, icon, tile style, Home Screen shortcut and saved data stay the same.'
+      ? 'Pick one or more ZIPs, folders or files. The name, icon, tile style, Home Screen shortcut and saved data stay the same.'
       : '';
     note.style.display = app ? 'block' : 'none';
   }
+  const modeBox = document.getElementById('import-update-mode');
+  if (modeBox) modeBox.style.display = app ? 'flex' : 'none';
+  paintUpdateMode();
   openModal('import-modal');
 }
 
-async function replaceAppFiles(id, appFiles, entryName) {
+function paintUpdateMode() {
+  const mode = getUpdateMode();
+  document.querySelectorAll('#import-update-mode [data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  const help = document.getElementById('import-update-help');
+  if (help) {
+    help.textContent = mode === 'merge'
+      ? 'Merge: picked files overwrite files with the same path, new files are added, and every other file in the app is kept.'
+      : 'Replace all: the app keeps ONLY the picked files. Everything else in it is deleted.';
+  }
+}
+
+async function replaceAppFiles(id, appFiles, entryName, mode = 'replace') {
   const app = findApp(id);
   if (!app) return showToast("App to update was not found.");
   const name = app.name;
   const previous = { files: app.files, entry: app.entry, code: app.code, timestamp: app.timestamp };
 
-  app.files = appFiles;
-  app.entry = entryName;
-  app.code = appFiles[entryName] ? appFiles[entryName].content : '';
+  let nextFiles = appFiles;
+  let nextEntry = entryName;
+  let summary = null;
+  if (mode === 'merge') {
+    let incoming = appFiles;
+    // Updating a one-file app with a single HTML file that has a different file name: treat it as the new version of
+    // that page instead of adding a second page next to the old one.
+    const oldKeys = Object.keys(app.files || {});
+    const newKeys = Object.keys(appFiles);
+    if (oldKeys.length === 1 && newKeys.length === 1 && /\.html?$/i.test(newKeys[0]) && newKeys[0].toLowerCase() !== oldKeys[0].toLowerCase()) {
+      incoming = { [oldKeys[0]]: appFiles[newKeys[0]] };
+    }
+    const merged = mergeFileTrees(app.files || {}, incoming);
+    nextFiles = merged.files;
+    const keepEntry = Object.keys(nextFiles).find((k) => k.toLowerCase() === String(app.entry || '').toLowerCase());
+    nextEntry = keepEntry || pickEntryName(nextFiles);
+    summary = merged;
+  }
+
+  app.files = nextFiles;
+  app.entry = nextEntry;
+  app.code = nextFiles[nextEntry] ? nextFiles[nextEntry].content : '';
   app.timestamp = Date.now(); // new version stamp -> iOS local server re-copies the files
 
   try { await dbSaveApp(app); } catch (err) {
@@ -1280,8 +1472,11 @@ async function replaceAppFiles(id, appFiles, entryName) {
 
   await refreshApps();
   const count = Object.keys(appFiles).length;
-  recordLog('APP_UPDATED', `Updated files for "${name}" (${app.id}): ${count} files, entry ${entryName}`);
-  showUndoToast(`Updated "${name}" (${count} file${count === 1 ? '' : 's'})`, async () => {
+  const doneMsg = summary
+    ? `Merged into "${name}": ${summary.replaced} updated, ${summary.added} new, ${summary.kept} kept`
+    : `Updated "${name}" (${count} file${count === 1 ? '' : 's'})`;
+  recordLog('APP_UPDATED', `${mode === 'merge' ? 'Merged' : 'Replaced'} files for "${name}" (${app.id}): ${Object.keys(nextFiles).length} files total, entry ${nextEntry}`);
+  showUndoToast(doneMsg, async () => {
     const current = findApp(id);
     if (!current) return;
     Object.assign(current, previous, { timestamp: Date.now() });
@@ -1308,7 +1503,7 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
   let entryName = fileKeys.find(k => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm');
   if (!entryName) entryName = fileKeys.find(k => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm')) || fileKeys[0];
 
-  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName);
+  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, getUpdateMode());
 
   let finalName = fallbackName || 'My App';
   if (appFiles[entryName] && !appFiles[entryName].isBinary && typeof appFiles[entryName].content === 'string') {
@@ -1684,6 +1879,7 @@ function bindUIEvents() {
 
   document.querySelectorAll('.btn-close-modal').forEach(btn => { btn.onclick = () => closeModal(btn.getAttribute('data-target')); });
   document.querySelectorAll('[data-picker]').forEach(btn => { btn.onclick = () => triggerPicker(btn.getAttribute('data-picker')); });
+  document.querySelectorAll('#import-update-mode [data-mode]').forEach(btn => { btn.onclick = () => { setUpdateMode(btn.dataset.mode); paintUpdateMode(); }; });
 
   if (byId('btn-save-rename')) byId('btn-save-rename').onclick = saveRename;
   if (byId('btn-save-crash-log')) byId('btn-save-crash-log').onclick = downloadAppLogs;
@@ -1747,7 +1943,7 @@ function bindUIEvents() {
           if (rel.startsWith(appName + '/')) rel = rel.substring(appName.length + 1);
           files[rel] = await readSingleOrMultiFile(file);
         }
-        await finalizeMultiFileApp(files, appName);
+        await ingestSources([{ name: appName, files }]);
       } catch (err) { updateTargetId = null; recordLog('FOLDER_ERR', `Folder import failed: ${err}`); showToast("Error importing folder."); }
     };
   }
@@ -1757,28 +1953,31 @@ function bindUIEvents() {
       const list = Array.from(e.target.files || []);
       if (!list.length) return;
       try {
-        if (list.length === 1 && (list[0].name.toLowerCase().endsWith('.zip') || (list[0].type || '').includes('zip'))) {
-          if (typeof zipMod.parseZipBuffer !== 'function' || typeof zipMod.normalizeFileTree !== 'function') throw new Error('ZIP module unavailable');
-          const extracted = zipMod.normalizeFileTree(await zipMod.parseZipBuffer(await list[0].arrayBuffer()));
-          return await finalizeMultiFileApp(extracted, list[0].name.replace(/\.[^/.]+$/, ""));
+        const isZip = (f) => f.name.toLowerCase().endsWith('.zip') || (f.type || '').includes('zip');
+        const zips = list.filter(isZip).sort(byLastModified);   // oldest first, so the newest ZIP wins on conflicts
+        const loose = list.filter((f) => !isZip(f));
+        const sources = [];
+        for (const z of zips) sources.push(await readZipSource(z));
+        if (loose.length) {
+          const files = {};
+          for (const f of loose) { if (f.name !== '.DS_Store') files[f.name] = await readSingleOrMultiFile(f); }
+          sources.push({ name: 'Robot App', files });   // loose files are layered on top of any ZIPs
         }
-        const files = {};
-        for (const f of list) { if (f.name !== '.DS_Store') files[f.name] = await readSingleOrMultiFile(f); }
-        await finalizeMultiFileApp(files, 'Robot App');
-      } catch (err) { recordLog('MULTIFILE_ERR', `Multi-file import failed: ${err}`); showToast("Error importing selected files."); }
+        await ingestSources(sources, 'Robot App');
+      } catch (err) { updateTargetId = null; recordLog('MULTIFILE_ERR', `Multi-file import failed: ${err}`); showToast("Error importing selected files."); }
     };
   }
 
   if (byId('zip-picker')) {
     byId('zip-picker').onchange = async (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      showToast("Unpacking ZIP modules...");
+      const list = Array.from(e.target.files || []).sort(byLastModified);   // oldest first, so the newest ZIP wins on conflicts
+      if (!list.length) return;
+      showToast(list.length === 1 ? "Unpacking ZIP modules..." : `Unpacking ${list.length} ZIPs...`);
       try {
-        if (typeof zipMod.parseZipBuffer !== 'function' || typeof zipMod.normalizeFileTree !== 'function') throw new Error('ZIP module unavailable');
-        const extracted = zipMod.normalizeFileTree(await zipMod.parseZipBuffer(await file.arrayBuffer()));
-        await finalizeMultiFileApp(extracted, file.name.replace(/\.[^/.]+$/, ""));
-      } catch (err) { recordLog('ZIP_ERR', `Extraction failed: ${err?.message || err}`); showToast("Error reading ZIP file."); }
+        const sources = [];
+        for (const f of list) sources.push(await readZipSource(f));
+        await ingestSources(sources);
+      } catch (err) { updateTargetId = null; recordLog('ZIP_ERR', `Extraction failed: ${err?.message || err}`); showToast("Error reading ZIP file."); }
     };
   }
 
