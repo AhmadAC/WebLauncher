@@ -7,8 +7,13 @@
   
   <!-- Capacitor Native Runtime Bridge -->
   <script src="capacitor.js"></script>
+  <script>try{if(/Android/i.test(navigator.userAgent))document.documentElement.classList.add('is-android');}catch(e){}</script>
 
   <style>
+    /* Android has no notch/island: the iPhone-sized black bars only waste space, so apps get the full area. */
+    html.is-android body { padding-top: 10px !important; padding-bottom: max(env(safe-area-inset-bottom, 0px), 8px) !important; }
+    html.is-android #runtime-safe-top { height: 0 !important; }
+    html.is-android #runtime-safe-bottom { height: 0 !important; }
     *, ::before, ::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: #334155; margin: 0; padding: 0; }
     html, body { height: 100%; width: 100%; }
     body {
@@ -251,7 +256,7 @@
   <input type="file" id="multifile-picker" multiple accept=".html,.htm,.js,.mjs,.css,.json,.png,.jpg,.jpeg,.svg,.gif,.wav,.mp3,.wasm,.zip" style="display:none;">
   <input type="file" id="zip-picker" multiple accept=".zip,application/zip,application/x-zip-compressed" style="display:none;">
   <input type="file" id="single-picker" accept=".html,.htm,text/html,text/plain" style="display:none;">
-  <input type="file" id="backup-picker" accept=".json,application/json,text/plain" style="display:none;">
+  <input type="file" id="backup-picker" accept=".json,.zip,application/json,application/zip,application/x-zip-compressed,text/plain" style="display:none;">
   <!-- ICON PICKER (SVG or PNG; JPEG/WebP/GIF also accepted) -->
   <input type="file" id="icon-picker" accept=".svg,.png,.jpg,.jpeg,.webp,.gif,image/svg+xml,image/png,image/jpeg,image/webp,image/gif" style="display:none;">
 
@@ -499,7 +504,7 @@
             <polyline points="17 8 12 3 7 8"></polyline>
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
-          <span>Restore Backup (.json)</span>
+          <span>Restore Backup (.zip / .json)</span>
         </button>
 
         <button type="button" id="btn-open-trash" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(255,159,10,0.15); border:1px solid rgba(255,159,10,0.4); color:#FF9F0A; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
@@ -557,7 +562,7 @@
         <span style="font-size:0.75rem; font-weight:600; color:rgba(255,255,255,0.95);">Menu</span>
       </div>
 
-      <div id="menu-expanded" class="floating-glass" style="display:none; align-items:center; gap:6px; padding:6px; border-radius:16px; box-shadow:0 10px 25px rgba(0,0,0,0.7); opacity:1;">
+      <div id="menu-expanded" class="floating-glass" style="display:none; align-items:center; flex-wrap:wrap; max-width:calc(100vw - 20px); gap:6px; padding:6px; border-radius:16px; box-shadow:0 10px 25px rgba(0,0,0,0.7); opacity:1;">
         <button type="button" id="btn-runtime-exit" style="height:34px; padding:0 12px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; font-size:0.75rem; font-weight:600; display:flex; align-items:center; gap:4px; cursor:pointer;">
           <svg style="width:14px; height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="15 18 9 12 15 6"></polyline>
@@ -585,6 +590,8 @@
 
         <button type="button" id="btn-runtime-mode" style="height:34px; padding:0 10px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; font-size:0.7rem; font-weight:600; display:flex; align-items:center; cursor:pointer; white-space:nowrap;" title="Graphics mode: Auto / WebGL / CPU (reloads the app)">GPU: Auto</button>
 
+        <button type="button" id="btn-runtime-theme" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Day / Night mode" aria-label="Day / Night mode"></button>
+        <button type="button" id="btn-runtime-keyboard" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Show keyboard" aria-label="Show keyboard"></button>
         <button type="button" id="btn-runtime-collapse" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:rgba(255,255,255,0.8); display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Collapse">
           <svg style="width:14px; height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>

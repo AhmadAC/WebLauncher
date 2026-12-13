@@ -40,10 +40,16 @@ export function initLogger() {
   recordLog('BOOT', `Launcher booted. Viewport: ${window.innerWidth}x${window.innerHeight}`);
 }
 
-export function downloadAppLogs() {
+export async function downloadAppLogs() {
   const header = `====================================================\nWEBLAUNCHER DIAGNOSTIC & CRASH LOG\nExported: ${new Date().toISOString()}\nUser-Agent: ${navigator.userAgent}\nTotal Entries: ${systemLogs.length}\n====================================================\n\n`;
   const content = header + systemLogs.join('\n');
   const filename = `weblauncher-crash-log-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`;
+
+  // Android app: the WebView can't download blobs, so app.js exposes a native save/share helper
+  if (typeof window.__nativeSaveFile === 'function') {
+    const nat = await window.__nativeSaveFile(new Blob([content], { type: 'text/plain' }), filename, 'text/plain');
+    if (nat) return;
+  }
 
   if (navigator.share && navigator.canShare) {
     try {

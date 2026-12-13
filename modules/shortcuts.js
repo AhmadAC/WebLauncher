@@ -5,8 +5,24 @@ import { recordLog } from './logger.js';
 
 const LC_KEY = 'wl_lc_bundle';
 
-export function shortcutUrl(id) {
-  return 'weblauncher://launch?app=' + encodeURIComponent(String(id));
+// params (optional): extra key/values handed to the app when it opens, e.g. {conn, path} for a folder link.
+export function shortcutUrl(id, params) {
+  let u = 'weblauncher://launch?app=' + encodeURIComponent(String(id));
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) if (v != null && v !== '') u += '&' + encodeURIComponent(k) + '=' + encodeURIComponent(String(v));
+  }
+  return u;
+}
+
+// Everything in the link except app=<id>, as a plain object (empty when there is nothing extra).
+export function parseLaunchParams(url) {
+  const out = {};
+  try {
+    const u = new URL(String(url));
+    if (u.protocol !== 'weblauncher:') return out;
+    u.searchParams.forEach((v, k) => { if (k !== 'app') out[k] = v; });
+  } catch (e) { /* ignore */ }
+  return out;
 }
 
 export function parseLaunchUrl(url) {
@@ -27,9 +43,11 @@ export function setLcBundle(v) {
 
 // LiveContainer link that launches this launcher (by bundle id / name) and hands it the shortcut URL.
 // The exact LiveContainer parameters are unverified; the launcher also accepts the plain scheme.
-export function liveContainerUrl(id, bundle) {
-  const b64 = btoa(shortcutUrl(id));
-  const base = String(bundle).trim();
+export function liveContainerUrl(id, bundle, params) {
+  const b64 = btoa(shortcutUrl(id, params));
+  let base = String(bundle).trim();
+  // A pasted launch URL that already carries an open-url: replace it rather than adding a second one.
+  base = base.replace(/([?&])open-url=[^&]*(&|$)/i, (m, a, b) => (b ? a : '')).replace(/[?&]$/, '');
   // Preferred: the user pastes LiveContainer's own "Copy Launch URL"; we append the shortcut link to it.
   if (/^livecontainer:\/\//i.test(base)) {
     return base + (base.includes('?') ? '&' : '?') + 'open-url=' + encodeURIComponent(b64);
@@ -106,7 +124,7 @@ export function listenForShortcuts(onLaunch) {
     lastUrl = raw;
     lastTime = now;
     const id = parseLaunchUrl(raw);
-    if (id) onLaunch(id);
+    if (id) onLaunch(id, parseLaunchParams(raw));
   };
 
   const LL = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LaunchLink;
