@@ -34,7 +34,12 @@ public class LocalServerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise)
     ]
 
+    /// A web page's saved data (localStorage, IndexedDB) belongs to http://127.0.0.1:<port>, so the port must be the
+    /// same on every launch. The later entries are only used if something else already holds the first one.
+    private static let fixedPorts: [UInt16] = [47615, 47616, 47617]
+
     private let stateLock = NSLock()
+    private var pendingStarts: [CAPPluginCall] = []
     private var listener: NWListener?
     private var port: UInt16 = 0
     private let serverQueue = DispatchQueue(label: "localserver.net", qos: .userInitiated)
@@ -115,6 +120,11 @@ public class LocalServerPlugin: CAPPlugin, CAPBridgedPlugin {
             call.resolve(["port": Int(p)])
             return
         }
+        pendingStarts.append(call)
+        if pendingStarts.count > 1 {            // a start is already running: it answers this call too
+            stateLock.unlock()
+            return
+        }
         let stale = listener
         listener = nil
         port = 0
@@ -123,38 +133,66 @@ public class LocalServerPlugin: CAPPlugin, CAPBridgedPlugin {
 
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        } catch {
+            finishStart(port: 0, error: error.localizedDescription)
+            return
+        }
+        startListener(LocalServerPlugin.fixedPorts + [0])
+    }
+
+    /// Tries the ports in order (0 = any free port).
+    private func startListener(_ candidates: [UInt16]) {
+        var rest = candidates
+        let wanted = rest.removeFirst()
+        let tryNext: (String) -> Void = { [weak self] reason in
+            guard let self = self else { return }
+            if rest.isEmpty { self.finishStart(port: 0, error: reason) }
+            else { self.startListener(rest) }
+        }
+        do {
             let params = NWParameters.tcp
-            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+            // Lets the same port be bound again right after the app was closed (old connections in TIME_WAIT).
+            params.allowLocalEndpointReuse = true
+            let endpointPort: NWEndpoint.Port = wanted == 0 ? .any : (NWEndpoint.Port(rawValue: wanted) ?? .any)
+            params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: endpointPort)
             let l = try NWListener(using: params)
-            var answered = false
+            var settled = false                 // only touched on serverQueue
+
+            stateLock.lock()
+            listener = l
+            stateLock.unlock()
 
             l.stateUpdateHandler = { [weak self, weak l] state in
                 guard let self = self else { return }
                 switch state {
                 case .ready:
+                    if settled { return }
+                    settled = true
                     let p = l?.port?.rawValue ?? 0
                     self.stateLock.lock()
-                    self.listener = l
                     self.port = p
                     self.stateLock.unlock()
-                    if !answered {
-                        answered = true
-                        if p == 0 { call.reject("Local server did not get a port") }
-                        else { call.resolve(["port": Int(p)]) }
-                    }
+                    self.finishStart(port: p, error: p == 0 ? "Local server did not get a port" : nil)
+                case .waiting(let err):         // "address in use" can show up here instead of .failed
+                    if settled { return }
+                    settled = true
+                    l?.cancel()
+                    tryNext("Local server failed: \(err.localizedDescription)")
                 case .failed(let err):
                     self.stateLock.lock()
                     if self.listener === l { self.listener = nil; self.port = 0 }
                     self.stateLock.unlock()
                     l?.cancel()
-                    if !answered {
-                        answered = true
-                        call.reject("Local server failed: \(err.localizedDescription)")
-                    }
+                    if settled { return }
+                    settled = true
+                    tryNext("Local server failed: \(err.localizedDescription)")
                 case .cancelled:
                     self.stateLock.lock()
                     if self.listener === l { self.listener = nil; self.port = 0 }
                     self.stateLock.unlock()
+                    if settled { return }       // cancelled by us while moving on to the next port
+                    settled = true
+                    self.finishStart(port: 0, error: "Local server was stopped")
                 default:
                     break
                 }
@@ -162,7 +200,18 @@ public class LocalServerPlugin: CAPPlugin, CAPBridgedPlugin {
             l.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
             l.start(queue: serverQueue)
         } catch {
-            call.reject("Could not start local server: \(error.localizedDescription)")
+            tryNext("Could not start local server: \(error.localizedDescription)")
+        }
+    }
+
+    private func finishStart(port p: UInt16, error: String?) {
+        stateLock.lock()
+        let calls = pendingStarts
+        pendingStarts = []
+        stateLock.unlock()
+        for call in calls {
+            if let message = error { call.reject(message) }
+            else { call.resolve(["port": Int(p)]) }
         }
     }
 

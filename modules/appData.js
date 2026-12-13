@@ -8,7 +8,7 @@
 // back on restore.
 //
 // Not covered: apps served by the iOS native loopback server
-// (http://127.0.0.1:<random port>) run on a separate origin the launcher
+// (http://127.0.0.1:47615) run on a separate origin the launcher
 // cannot read.
 // =========================================================================
 
