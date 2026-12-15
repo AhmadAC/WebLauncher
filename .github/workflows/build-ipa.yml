@@ -223,6 +223,27 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('LocalServerPlugin')){c.packageClassList.push('LocalServerPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('LocalServerPlugin added to packageClassList')}"
 
+      # Native haptics (Taptic Engine) so apps such as games can give real haptic feedback
+      - name: Wire Haptics plugin
+        run: |
+          HP_SRC=$(find plugins -name HapticsPlugin.swift | head -1)
+          if [ -z "$HP_SRC" ]; then echo "::error::HapticsPlugin.swift not found under plugins/"; exit 1; fi
+          cp -f "$HP_SRC" ios/App/App/HapticsPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'HapticsPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('HapticsPlugin.swift')])
+          end
+          project.save
+          puts 'Wired HapticsPlugin.swift into App.xcodeproj'
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('HapticsPlugin')){c.packageClassList.push('HapticsPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('HapticsPlugin added to packageClassList')}"
+
       - name: Wire LaunchLink plugin and URL scheme
         run: |
           LL_SRC=$(find plugins -name LaunchLinkPlugin.swift | head -1)
