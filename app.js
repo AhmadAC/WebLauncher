@@ -1476,7 +1476,7 @@ function paintUpdateMode() {
   }
 }
 
-async function replaceAppFiles(id, appFiles, entryName, mode = 'replace') {
+async function replaceAppFiles(id, appFiles, entryName, mode = 'replace', meta = null) {
   const app = findApp(id);
   if (!app) return showToast("App to update was not found.");
   const name = app.name;
@@ -1561,7 +1561,7 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
   let entryName = fileKeys.find(k => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm');
   if (!entryName) entryName = fileKeys.find(k => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm')) || fileKeys[0];
 
-  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, getUpdateMode());
+  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, getUpdateMode(), meta);
 
   let finalName = fallbackName || 'My App';
   if (appFiles[entryName] && !appFiles[entryName].isBinary && typeof appFiles[entryName].content === 'string') {
