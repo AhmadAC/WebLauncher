@@ -281,7 +281,7 @@ async function dbLoadApps() {
 // NATIVE FOLDER IMPORT (iOS app): pick a folder in the Files app, walk it,
 // read every file through the DeviceFiles plugin and install it like a ZIP.
 // -------------------------------------------------------------------------
-const LAUNCHER_BUILD = '2026-12-16 (python engine)';
+const LAUNCHER_BUILD = '2026-12-16 (native haptics)';
 const FOLDER_MAX_FILES = 5000;
 
 // -------------------------------------------------------------------------
@@ -1477,7 +1477,6 @@ function paintUpdateMode() {
 }
 
 async function replaceAppFiles(id, appFiles, entryName, mode = 'replace', meta = null) {
-async function replaceAppFiles(id, appFiles, entryName, mode = 'replace', meta = null) {
   const app = findApp(id);
   if (!app) return showToast("App to update was not found.");
   const name = app.name;
@@ -1562,7 +1561,6 @@ async function finalizeMultiFileApp(appFiles, fallbackName) {
   let entryName = fileKeys.find(k => k.toLowerCase() === 'index.html' || k.toLowerCase() === 'index.htm');
   if (!entryName) entryName = fileKeys.find(k => k.toLowerCase().endsWith('.html') || k.toLowerCase().endsWith('.htm')) || fileKeys[0];
 
-  if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, getUpdateMode(), meta);
   if (updateId != null) return replaceAppFiles(updateId, appFiles, entryName, getUpdateMode(), meta);
 
   let finalName = fallbackName || 'My App';
