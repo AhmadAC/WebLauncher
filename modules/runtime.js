@@ -260,7 +260,7 @@ window.addEventListener('message', async (ev) => {
 // window.parent.Capacitor). The app posts {__wlcap:1, id, op:'call', plugin, method, args}; functions in args are
 // sent as {__cb:n} and called back with {__wlcb:1, cb:n, args}. Only allow-listed plugins are reachable.
 // -------------------------------------------------------------------------
-const BRIDGE_PLUGINS = ['BluetoothLe', 'TextToSpeech', 'PythonHost'];
+const BRIDGE_PLUGINS = ['BluetoothLe', 'TextToSpeech', 'PythonHost', 'YTLogin'];
 const bridgeHandles = new Map();
 let bridgeHandleSeq = 0;
 
