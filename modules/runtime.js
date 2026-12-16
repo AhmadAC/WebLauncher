@@ -260,13 +260,46 @@ window.addEventListener('message', async (ev) => {
 // window.parent.Capacitor). The app posts {__wlcap:1, id, op:'call', plugin, method, args}; functions in args are
 // sent as {__cb:n} and called back with {__wlcb:1, cb:n, args}. Only allow-listed plugins are reachable.
 // -------------------------------------------------------------------------
-const BRIDGE_PLUGINS = ['BluetoothLe', 'TextToSpeech'];
+const BRIDGE_PLUGINS = ['BluetoothLe', 'TextToSpeech', 'PythonHost'];
 const bridgeHandles = new Map();
 let bridgeHandleSeq = 0;
 
 function bridgePlugin(name) {
   const cap = window.Capacitor;
   return (cap && cap.Plugins && cap.Plugins[name]) || window[name] || null;
+}
+
+// Haptics for apps in the cross-origin loopback frame: the app asks, the launcher (top-level page) plays it.
+// Uses the native Haptics plugin when the build has one, else the iOS 17.4+ hidden <input switch> tick.
+let hapticLabel = null, hapticLast = 0;
+function launcherHaptic(d) {
+  const plugin = bridgePlugin('Haptics');
+  const style = ['LIGHT', 'MEDIUM', 'HEAVY'].includes(d.style) ? d.style : d.style === 'SUCCESS' ? 'SUCCESS' : 'MEDIUM';
+  if (plugin) {
+    try {
+      const call = style === 'SUCCESS' ? plugin.notification({ type: 'SUCCESS' }) : plugin.impact({ style });
+      if (call && call.catch) call.catch(() => {});
+      return;
+    } catch (_) { /* fall through to the web tick */ }
+  }
+  if (!hapticLabel) {
+    hapticLabel = document.createElement('label');
+    hapticLabel.setAttribute('aria-hidden', 'true');
+    hapticLabel.style.display = 'none';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    hapticLabel.append(input);
+    (document.head || document.body).append(hapticLabel);
+  }
+  const tick = () => {
+    const now = performance.now();
+    if (now - hapticLast < 25) return;
+    hapticLast = now;
+    try { hapticLabel.click(); } catch (_) {}
+  };
+  const ticks = Array.isArray(d.ticks) ? d.ticks.slice(0, 6) : [0];
+  for (const t of ticks) (+t > 0) ? setTimeout(tick, Math.min(+t, 1000)) : tick();
 }
 
 window.addEventListener('message', async (ev) => {
@@ -279,8 +312,11 @@ window.addEventListener('message', async (ev) => {
     if (d.op === 'ping') {
       const has = {};
       for (const n of BRIDGE_PLUGINS) has[n] = !!bridgePlugin(n);
+      has.Haptic = true;
+      has.HapticNative = !!bridgePlugin('Haptics');
       return reply({ ok: true, has });
     }
+    if (d.op === 'haptic') { launcherHaptic(d); return reply({ ok: true }); }
     if (d.op === 'handleRemove') {
       const h = bridgeHandles.get(d.handle);
       bridgeHandles.delete(d.handle);
