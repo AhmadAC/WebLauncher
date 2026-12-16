@@ -77,7 +77,7 @@ target.resources_build_phase.add_file_reference(appref)
 
 # official CPython build phase: copies the stdlib and turns .so modules into frameworks
 phase = target.new_shell_script_build_phase('Process Python libraries')
-phase.shell_script = "set -ex\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework pyapp\n"
+phase.shell_script = "set -ex\nexport EXPANDED_CODE_SIGN_IDENTITY=-\nexport EXPANDED_CODE_SIGN_IDENTITY_NAME=adhoc\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework pyapp\n"
 phase.always_out_of_date = '1'
 
 target.build_configurations.each do |c|
