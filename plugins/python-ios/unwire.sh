@@ -6,6 +6,6 @@ if [ -d /tmp/wl-backup/App.xcodeproj ]; then
   cp -R /tmp/wl-backup/App.xcodeproj ios/App/App.xcodeproj
   cp -f /tmp/wl-backup/capacitor.config.json ios/App/App/capacitor.config.json
 fi
-rm -f ios/App/App/HapticsPlugin.swift ios/App/App/PythonHostPlugin.swift
+rm -f ios/App/App/HapticsPlugin.swift ios/App/App/PythonHostPlugin.swift ios/App/App/YTLoginPlugin.swift
 rm -rf ios/App/Python.xcframework ios/App/pyapp
 rm -f .native_extras_applied .python_wired
