@@ -231,6 +231,35 @@ class JobLogger:
         self.job['error'] = str(m)[:400]
 
 
+def patch_merger():
+    """iOS has no ffmpeg: make yt-dlp's merge step use the native AVFoundation merge instead."""
+    from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
+    if getattr(FFmpegMergerPP, '_vs_patched', False):
+        return
+    from yt_dlp.utils import PostProcessingError
+
+    def run(self, info):
+        files = list(info['__files_to_merge'])
+        out = info['filepath']
+        vid = aud = None
+        for f, fmt in zip(files, info.get('requested_formats') or []):
+            if fmt.get('vcodec') not in (None, 'none') and vid is None:
+                vid = f
+            elif fmt.get('acodec') not in (None, 'none') and aud is None:
+                aud = f
+        if not (vid and aud) and len(files) >= 2:
+            vid, aud = files[0], files[1]
+        self.to_screen(f'Merging into {out} (native)')
+        rc = native_merge(vid, aud, out)
+        if rc != 0 or not os.path.exists(out):
+            raise PostProcessingError(f'The device could not join video and audio (code {rc}). Try the iPhone-friendly option.')
+        return files, info
+
+    FFmpegMergerPP.available = property(lambda self: can_merge())
+    FFmpegMergerPP.run = run
+    FFmpegMergerPP._vs_patched = True
+
+
 def merged_name(path):
     p = Path(path)
     stem = re.sub(r'\.f[\w-]+$', '', p.stem)
@@ -250,6 +279,11 @@ def run_job(job, o):
         parts = []
         try:
             import yt_dlp
+            if can_merge():
+                try:
+                    patch_merger()
+                except Exception as e:
+                    log('native merge patch skipped:', e)
             url = clean_url(o.get('url'))
 
             def hook(d):
@@ -269,7 +303,7 @@ def run_job(job, o):
                     job['percent'] = 100.0
 
             opts = base_opts(o, url, JobLogger(job))
-            opts.update(format=select_format(o), progress_hooks=[hook], noplaylist=not o.get('playlist'),
+            opts.update(format=select_format(o), merge_output_format='mp4', progress_hooks=[hook], noplaylist=not o.get('playlist'),
                         outtmpl=str(DOWNLOADS / ('%(playlist_index)s - %(title).150B.%(ext)s' if o.get('playlist') else '%(title).180B.%(ext)s')))
             if o.get('subs') and o.get('mode') != 'audio':
                 langs = o.get('sub_langs') or 'en.*'
@@ -288,7 +322,7 @@ def run_job(job, o):
             for group in by_id.values():
                 vid = next((p for p in group if p['v'] and not p['a']), None)
                 aud = next((p for p in group if p['a'] and not p['v']), None)
-                if vid and aud:
+                if vid and aud and os.path.exists(vid['file']) and os.path.exists(aud['file']):
                     out = merged_name(vid['file'])
                     job['text'], job['speed'], job['eta'] = 'Merging video and audio...', None, None
                     rc = native_merge(vid['file'], aud['file'], out)
