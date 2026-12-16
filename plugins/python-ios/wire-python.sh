@@ -10,7 +10,7 @@ revert() {
   echo "::warning::Python engine could not be added (see log above). Continuing without it."
   rm -rf $PROJ/App.xcodeproj && cp -R /tmp/wl-py-snap/App.xcodeproj $PROJ/App.xcodeproj
   cp -f /tmp/wl-py-snap/capacitor.config.json $PROJ/App/capacitor.config.json
-  rm -rf $PROJ/Python.xcframework $PROJ/app $PROJ/App/PythonHostPlugin.swift
+  rm -rf $PROJ/Python.xcframework $PROJ/pyapp $PROJ/App/PythonHostPlugin.swift
   exit 0
 }
 trap revert ERR
@@ -40,11 +40,11 @@ test -f /tmp/pysupport/Python.xcframework/build/utils.sh
 rm -rf $PROJ/Python.xcframework && cp -R /tmp/pysupport/Python.xcframework $PROJ/Python.xcframework
 
 echo "== Bundling the engine and its Python packages"
-rm -rf $PROJ/app && mkdir -p $PROJ/app
-cp plugins/python-ios/app/*.py $PROJ/app/
-python3 plugins/python-ios/app/vs_pkgs.py seed $PROJ/app/seed
-test -d "$(ls -d $PROJ/app/seed/yt-dlp-* | head -1)/yt_dlp"
-du -sh $PROJ/app $PROJ/Python.xcframework
+rm -rf $PROJ/pyapp && mkdir -p $PROJ/pyapp
+cp plugins/python-ios/app/*.py $PROJ/pyapp/
+python3 plugins/python-ios/app/vs_pkgs.py seed $PROJ/pyapp/seed
+test -d "$(ls -d $PROJ/pyapp/seed/yt-dlp-* | head -1)/yt_dlp"
+du -sh $PROJ/pyapp $PROJ/Python.xcframework
 
 echo "== Wiring Xcode project"
 PY_SRC=$(find plugins -name PythonHostPlugin.swift | head -1)
@@ -71,13 +71,13 @@ bf = embed.add_file_reference(fw)
 bf.settings = { 'ATTRIBUTES' => ['CodeSignOnCopy', 'RemoveHeadersOnCopy'] }
 
 # the "app" folder (engine + packages) is copied into the bundle as a folder
-appref = project.main_group.new_reference('app')
+appref = project.main_group.new_reference('pyapp')
 appref.last_known_file_type = 'folder'
 target.resources_build_phase.add_file_reference(appref)
 
 # official CPython build phase: copies the stdlib and turns .so modules into frameworks
 phase = target.new_shell_script_build_phase('Process Python libraries')
-phase.shell_script = "set -e\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework app\n"
+phase.shell_script = "set -e\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework pyapp\n"
 phase.always_out_of_date = '1'
 
 target.build_configurations.each do |c|
