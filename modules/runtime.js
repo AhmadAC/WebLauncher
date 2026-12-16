@@ -317,6 +317,18 @@ window.addEventListener('message', async (ev) => {
       return reply({ ok: true, has });
     }
     if (d.op === 'haptic') { launcherHaptic(d); return reply({ ok: true }); }
+    // A small key/value store in the launcher's own (stable) storage, so an app's save data survives even if the
+    // app's own origin changes or its storage is wiped. Included in "Export All" backups with the other launcher data.
+    if (d.op === 'kvGet' || d.op === 'kvSet') {
+      const key = String(d.key || '');
+      if (!/^[A-Za-z0-9._-]{1,60}$/.test(key)) return reply({ error: 'bad key' });
+      const lk = 'wl_appkv_' + key;
+      if (d.op === 'kvGet') return reply({ ok: true, value: localStorage.getItem(lk) });
+      const v = typeof d.value === 'string' ? d.value : '';
+      if (v.length > 2000000) return reply({ error: 'too large' });
+      localStorage.setItem(lk, v);
+      return reply({ ok: true });
+    }
     if (d.op === 'handleRemove') {
       const h = bridgeHandles.get(d.handle);
       bridgeHandles.delete(d.handle);
