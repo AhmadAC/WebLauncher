@@ -8,4 +8,4 @@ if [ -d /tmp/wl-backup/App.xcodeproj ]; then
 fi
 rm -f ios/App/App/HapticsPlugin.swift ios/App/App/PythonHostPlugin.swift
 rm -rf ios/App/Python.xcframework ios/App/pyapp
-rm -f .native_extras_applied
+rm -f .native_extras_applied .python_wired
