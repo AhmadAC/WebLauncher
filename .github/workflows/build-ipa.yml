@@ -276,6 +276,27 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('HapticsPlugin')){c.packageClassList.push('HapticsPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('HapticsPlugin added to packageClassList')}"
 
+      # Native Google sign-in page for Video Saver (hands YouTube login cookies to the engine)
+      - name: Wire YouTube login plugin
+        run: |
+          YL_SRC=$(find plugins -name YTLoginPlugin.swift | head -1)
+          if [ -z "$YL_SRC" ]; then echo "::warning::YTLoginPlugin.swift not found, skipping"; exit 0; fi
+          cp -f "$YL_SRC" ios/App/App/YTLoginPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'YTLoginPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('YTLoginPlugin.swift')])
+          end
+          project.save
+          puts 'Wired YTLoginPlugin.swift into App.xcodeproj'
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('YTLoginPlugin')){c.packageClassList.push('YTLoginPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('YTLoginPlugin added to packageClassList')}"
+
       # Embedded Python + the Video Saver engine (yt-dlp on the iPhone). Rolls itself back if anything fails.
       - name: Wire embedded Python engine
         env:
