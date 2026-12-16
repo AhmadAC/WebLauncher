@@ -304,22 +304,33 @@ jobs:
             tail -n 3 /tmp/xcodebuild.log
             if [ $rc -ne 0 ]; then
               echo "::group::FIRST ERRORS (xcodebuild exit $rc)"
-              grep -n -i -E "error:|PhaseScriptExecution|No such file|cp: |rsync|Permission denied|Operation not permitted" /tmp/xcodebuild.log | head -40
+              grep -n -i -E "error:|No such file|cp: |Permission denied|Operation not permitted" /tmp/xcodebuild.log | head -40
               echo "::endgroup::"
+              N=$(grep -n "Command PhaseScriptExecution failed" /tmp/xcodebuild.log | head -1 | cut -d: -f1)
+              if [ -n "$N" ]; then
+                echo "::group::SCRIPT PHASE OUTPUT (the 120 lines before the failure)"
+                sed -n "$((N>120 ? N-120 : 1)),${N}p" /tmp/xcodebuild.log
+                echo "::endgroup::"
+              fi
               echo "::error::xcodebuild failed (exit $rc). See FIRST ERRORS group above."
             fi
             return $rc
           }
-          if build_app; then
-            echo "Build succeeded."
-          elif [ -f .native_extras_applied ]; then
-            echo "::warning::The build failed with the optional native extras (Haptics / Python). Rebuilding without them."
+          ok=0
+          if build_app; then ok=1; fi
+          if [ $ok -eq 0 ] && [ -f .python_wired ]; then
+            echo "::warning::The build failed with the Python engine. Rebuilding without Python (Haptics kept)."
+            bash plugins/python-ios/unwire-python.sh
+            rm -rf ios/App/build
+            if build_app; then ok=1; fi
+          fi
+          if [ $ok -eq 0 ] && [ -f .native_extras_applied ]; then
+            echo "::warning::The build still failed. Rebuilding without any optional native extras."
             bash plugins/python-ios/unwire.sh
             rm -rf ios/App/build
-            build_app
-          else
-            exit 1
+            if build_app; then ok=1; fi
           fi
+          if [ $ok -eq 1 ]; then echo "Build succeeded."; else exit 1; fi
 
       # Step 6: Create Payload & Package .ipa with Embedded Dynamic Frameworks
       - name: Package Payload into IPA
