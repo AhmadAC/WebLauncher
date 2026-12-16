@@ -223,27 +223,6 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('LocalServerPlugin')){c.packageClassList.push('LocalServerPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('LocalServerPlugin added to packageClassList')}"
 
-      # Native haptics (Taptic Engine) so apps such as games can give real haptic feedback
-      - name: Wire Haptics plugin
-        run: |
-          HP_SRC=$(find plugins -name HapticsPlugin.swift | head -1)
-          if [ -z "$HP_SRC" ]; then echo "::error::HapticsPlugin.swift not found under plugins/"; exit 1; fi
-          cp -f "$HP_SRC" ios/App/App/HapticsPlugin.swift
-
-          ruby << 'RUBY'
-          require 'xcodeproj'
-          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
-          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
-          app_group = project.main_group.find_subpath('App', true)
-          unless app_group.files.any? { |f| f.path == 'HapticsPlugin.swift' }
-            app_target.add_file_references([app_group.new_file('HapticsPlugin.swift')])
-          end
-          project.save
-          puts 'Wired HapticsPlugin.swift into App.xcodeproj'
-          RUBY
-
-          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('HapticsPlugin')){c.packageClassList.push('HapticsPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('HapticsPlugin added to packageClassList')}"
-
       - name: Wire LaunchLink plugin and URL scheme
         run: |
           LL_SRC=$(find plugins -name LaunchLinkPlugin.swift | head -1)
@@ -307,6 +286,9 @@ jobs:
       - name: Build Xcode Workspace
         run: |
           build_app() {
+            echo "--- Resources present before build ---"
+            ls -la ios/App/App/public ios/App/App/config.xml ios/App/App/capacitor.config.json 2>&1 | head -12
+            set +e
             (cd ios/App && xcodebuild -workspace App.xcworkspace \
               -scheme App \
               -configuration Release \
@@ -316,7 +298,17 @@ jobs:
               CODE_SIGNING_REQUIRED=NO \
               CODE_SIGNING_ALLOWED=NO \
               ENABLE_USER_SCRIPT_SANDBOXING=NO \
-              build)
+              build) > /tmp/xcodebuild.log 2>&1
+            rc=$?
+            set -e
+            tail -n 3 /tmp/xcodebuild.log
+            if [ $rc -ne 0 ]; then
+              echo "::group::FIRST ERRORS (xcodebuild exit $rc)"
+              grep -n -i -E "error:|PhaseScriptExecution|No such file|cp: |rsync|Permission denied|Operation not permitted" /tmp/xcodebuild.log | head -40
+              echo "::endgroup::"
+              echo "::error::xcodebuild failed (exit $rc). See FIRST ERRORS group above."
+            fi
+            return $rc
           }
           if build_app; then
             echo "Build succeeded."
