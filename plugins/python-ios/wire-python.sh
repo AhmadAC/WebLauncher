@@ -77,7 +77,7 @@ target.resources_build_phase.add_file_reference(appref)
 
 # official CPython build phase: copies the stdlib and turns .so modules into frameworks
 phase = target.new_shell_script_build_phase('Process Python libraries')
-phase.shell_script = "set -e\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework pyapp\n"
+phase.shell_script = "set -ex\nsource \"$PROJECT_DIR/Python.xcframework/build/utils.sh\"\ninstall_python Python.xcframework pyapp\n"
 phase.always_out_of_date = '1'
 
 target.build_configurations.each do |c|
@@ -91,4 +91,5 @@ puts 'Wired Python.xcframework, engine folder and PythonHostPlugin.swift'
 RUBY
 
 node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('PythonHostPlugin')){c.packageClassList.push('PythonHostPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('PythonHostPlugin added to packageClassList')}"
+touch .python_wired
 echo "== Python engine wired"
