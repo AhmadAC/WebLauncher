@@ -119,7 +119,7 @@ public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
         try? FileManager.default.removeItem(atPath: dataDir + "/crash.txt")
 
         setenv("PYTHONHOME", resources + "/python", 1)
-        setenv("PYTHONPATH", resources + "/app", 1)
+        setenv("PYTHONPATH", resources + "/pyapp", 1)
         setenv("PYTHONUTF8", "1", 1)
         setenv("PYTHONDONTWRITEBYTECODE", "1", 1)
         setenv("PYTHONUNBUFFERED", "1", 1)
