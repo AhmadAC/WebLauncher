@@ -664,6 +664,51 @@ async function handleIconPicked(event) {
   recordLog('ICON_UPDATED', `Custom ${kind.toUpperCase()} icon set for app: ${target.name} (${target.id})`);
 }
 
+// -------------------------------------------------------------------------
+// ICON EXPORT: saves one app's icon in the format it was imported in
+// (SVG stays SVG, PNG stays PNG, JPEG / WebP / GIF keep their type).
+// -------------------------------------------------------------------------
+const ICON_EXT_BY_MIME = { 'image/svg+xml': 'svg', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico' };
+
+// data URL (or legacy bare base64 SVG) -> { blob, mime, ext }, or null
+function iconToBlob(icon) {
+  if (!icon) return null;
+  let src = String(icon);
+  if (!src.startsWith('data:')) src = 'data:image/svg+xml;base64,' + src; // older apps stored raw base64 SVG
+  const comma = src.indexOf(',');
+  if (comma < 0) return null;
+  const head = src.slice(5, comma);
+  const isB64 = /;base64$/i.test(head);
+  const mime = (head.split(';')[0] || 'image/png').toLowerCase();
+  const body = src.slice(comma + 1);
+  let bytes;
+  try {
+    if (isB64) {
+      const bin = atob(body);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else {
+      bytes = new TextEncoder().encode(decodeURIComponent(body));
+    }
+  } catch (_) { return null; }
+  const ext = ICON_EXT_BY_MIME[mime] || (mime.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '') || 'png';
+  return { blob: new Blob([bytes], { type: mime }), mime, ext };
+}
+
+async function exportAppIcon(appId) {
+  const app = findApp(appId);
+  if (!app) return showToast('Could not find that app');
+  if (!app.icon) return showToast('This app has no custom icon to export. Use Change Icon first');
+  const res = iconToBlob(app.icon);
+  if (!res) return showToast('Could not read this icon');
+  const base = typeof zipMod.safeFileBase === 'function' ? zipMod.safeFileBase(app.name) : ((app.name || 'app').toLowerCase().replace(/[^a-z0-9_-]/gi, '_') || 'app');
+  const filename = `${base}-icon.${res.ext}`;
+  const r = await deliverBlob(res.blob, filename, res.mime);
+  if (r === 'saved') showToast(`Icon exported as ${res.ext.toUpperCase()}`);
+  else if (r === 'failed') showToast('Could not export the icon');
+  recordLog('ICON_EXPORT', `${filename} (${res.mime}, ${res.blob.size} bytes) -> ${r}`);
+}
+
 // =========================================================================
 // TILE STYLE HELPERS
 // =========================================================================
@@ -1297,6 +1342,9 @@ function initStyleModal() {
 
   const btnIcon = document.getElementById('btn-style-icon');
   if (btnIcon) btnIcon.onclick = () => { const id = styleTargetId; closeModal('style-modal'); if (id != null) openIconPickerForApp(id); };
+
+  const btnIconExport = document.getElementById('btn-style-icon-export');
+  if (btnIconExport) btnIconExport.onclick = () => { const id = styleTargetId; if (id != null) exportAppIcon(id); };
 }
 
 // =========================================================================
