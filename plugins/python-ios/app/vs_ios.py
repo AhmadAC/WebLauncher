@@ -492,8 +492,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             return self.wfile.write(data)
+        if path.startswith('/api/py/'):      # Python IDE app: files, run, REPL, pip (see vs_ide.py)
+            try:
+                import vs_ide
+            except Exception as e:
+                return self.send_json({'error': f'Python IDE module failed to load: {e}'}, 500)
+            return vs_ide.handle(self, method, path)
         if path == '/api/ping':
-            return self.send_json({'ok': True, 'app': 'video-saver', 'authed': True, 'noauth': True, 'engine': 'ios', 'ready': engine['ok']})
+            return self.send_json({'ok': True, 'app': 'video-saver', 'authed': True, 'noauth': True, 'engine': 'ios', 'ready': engine['ok'], 'ide': True})
         if method == 'GET' and path == '/api/status':
             return self.send_json(status_payload())
         if method == 'GET' and path == '/api/log':
@@ -639,6 +645,11 @@ def main():
     log('Video Saver engine starting, Python', sys.version.split()[0], 'data in', DATA)
     SITE.seed_from(str(HERE / 'seed'))              # packages shipped inside the app
     refresh_paths()
+    try:                                                       # Python IDE app (workspace, run, pip)
+        import vs_ide
+        vs_ide.init(DATA, DOWNLOADS, log)
+    except Exception:
+        log('Python IDE module failed to start:\n' + traceback.format_exc())
     srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)    # up first so the app can connect while yt-dlp loads
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
