@@ -662,6 +662,9 @@ def eval_marker(marker, extras):
 
 
 # ------------------------------------------------------------------ pip
+NATIVE_GUI = {'pyside6', 'pyside6-essentials', 'pyside6-addons', 'shiboken6', 'pyside2', 'pyqt5', 'pyqt6', 'pyqt6-qt6', 'pyqt5-qt5'}
+
+
 class PipError(IdeError):
     pass
 
@@ -813,6 +816,10 @@ class Installer:
         if name == 'pip':
             self.say('pip is built in; nothing to do for "pip".')
             return
+        if name in NATIVE_GUI:
+            raise PipError(f'ERROR: {name} is a compiled Qt/GUI toolkit and cannot be installed with pip on iPhone. '
+                           'PySide6 for iOS (Qt 6.12+) is statically linked into the app binary at build time, '
+                           'so it is not a downloadable package here.')
         self.constraints[name].extend(req.specs)
         cur = self.plan.get(name)
         if cur is not None and self.allowed(name, cur['version']):

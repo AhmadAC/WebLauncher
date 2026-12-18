@@ -16,19 +16,26 @@ revert() {
 trap revert ERR
 
 echo "== Locating the Python iOS support package"
+# Wanted interpreter: newest CPython 3.14.x (BeeWare rebuilds the 3.14 support package for every patch release).
+# If no 3.14 package is published, the build falls back to 3.13 and prints a warning instead of failing.
+export PY_WANT=${PY_WANT:-3.14}
+export PY_FALLBACK=${PY_FALLBACK:-3.13}
 URL=$(python3 - <<'PY'
-import json, os, re, urllib.request
+import json, os, re, sys, urllib.request
 h = {'User-Agent': 'weblauncher-ci', 'Accept': 'application/vnd.github+json'}
 if os.environ.get('GH_TOKEN'):
     h['Authorization'] = 'Bearer ' + os.environ['GH_TOKEN']
 rels = json.load(urllib.request.urlopen(urllib.request.Request(
-    'https://api.github.com/repos/beeware/Python-Apple-support/releases?per_page=60', headers=h)))
-for r in rels:
-    for a in r['assets']:
-        if re.fullmatch(r'Python-3\.13-iOS-support\..*\.tar\.gz', a['name']):
-            print(a['browser_download_url'])
-            raise SystemExit
-raise SystemExit('no Python 3.13 iOS support package found')
+    'https://api.github.com/repos/beeware/Python-Apple-support/releases?per_page=100', headers=h)))
+for ver in (os.environ['PY_WANT'], os.environ['PY_FALLBACK']):
+    for r in rels:                                   # newest release first
+        for a in r['assets']:
+            if re.fullmatch(r'Python-' + re.escape(ver) + r'-iOS-support\..*\.tar\.gz', a['name']):
+                if ver != os.environ['PY_WANT']:
+                    print('::warning::No Python ' + os.environ['PY_WANT'] + ' iOS support package found, using ' + ver, file=sys.stderr)
+                print(a['browser_download_url'])
+                raise SystemExit
+raise SystemExit('no Python ' + os.environ['PY_WANT'] + ' iOS support package found')
 PY
 )
 echo "Downloading $URL"
