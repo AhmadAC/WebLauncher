@@ -401,6 +401,36 @@ def fetch_info(o):
     return out
 
 
+def search_videos(o):
+    """YouTube search for the app's Browse tab. Flat extraction: one request, no per-video loading."""
+    if not engine['ok']:
+        raise RuntimeError('The download engine is not ready: ' + (engine['error'] or 'loading'))
+    import yt_dlp
+    q = str(o.get('q') or '').strip()[:200]
+    if not q:
+        raise ValueError('Empty search')
+    limit = max(1, min(int(o.get('limit') or 20), 50))
+    offset = max(0, int(o.get('offset') or 0))
+    url = 'https://www.youtube.com/results'
+    opts = base_opts(o, url)
+    opts.update(skip_download=True, extract_flat=True, playlistend=offset + limit, ignoreerrors=True)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.sanitize_info(ydl.extract_info(f'ytsearch{offset + limit}:{q}', download=False))
+    except Exception as e:
+        raise RuntimeError(re.sub(r'^ERROR:\s*', '', str(e))[:400])
+    items = []
+    for e in (info.get('entries') or [])[offset:]:
+        if not e or not e.get('id'):
+            continue
+        items.append({'id': e.get('id'), 'title': e.get('title') or '',
+                      'channel': e.get('channel') or e.get('uploader') or '',
+                      'view_count': e.get('view_count'), 'duration': e.get('duration'),
+                      'timestamp': e.get('timestamp'), 'upload_date': e.get('upload_date'),
+                      'is_live': bool(e.get('live_status') == 'is_live' or e.get('is_live'))})
+    return {'items': items}
+
+
 # ------------------------------------------------------------------ files
 SKIP_EXT = ('.part', '.ytdl', '.temp', '.tmp')
 
@@ -475,13 +505,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def body(self):
+        if getattr(self, '_body_cache', None) is not None:
+            return self._body_cache
         n = int(self.headers.get('Content-Length') or 0)
         if n > 2_000_000:
             raise ValueError('Request too large')
-        return json.loads(self.rfile.read(n) or b'{}') if n else {}
+        self._body_cache = json.loads(self.rfile.read(n) or b'{}') if n else {}
+        return self._body_cache
 
     def route(self, method):
         path = urllib.parse.urlsplit(self.path).path
+        self._body_cache = None
         if not self.origin_ok():
             return self.send_json({'error': 'Blocked: this page is not allowed to use the engine'}, 403)
         if method == 'GET' and path in ('/', '/index.html'):
@@ -512,6 +546,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == 'POST' and path == '/api/info':
             try:
                 return self.send_json(fetch_info(self.body()))
+            except (ValueError, RuntimeError) as e:
+                return self.send_json({'error': str(e)}, 400)
+        if method == 'POST' and path == '/api/search':
+            try:
+                return self.send_json(search_videos(self.body()))
             except (ValueError, RuntimeError) as e:
                 return self.send_json({'error': str(e)}, 400)
         if method == 'POST' and path == '/api/download':
@@ -614,7 +653,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_any(self, method):
         try:
-            self.route(method)
+            self._body_cache = None
+            self._body_len = int(self.headers.get('Content-Length') or 0)
+            try:
+                self.route(method)
+            finally:
+                # unread body bytes would be parsed as the next request on this keep-alive connection
+                if getattr(self, '_body_cache', None) is None and self._body_len and self._body_len <= 2_000_000:
+                    try:
+                        self.rfile.read(self._body_len)
+                    except Exception:
+                        pass
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
