@@ -77,6 +77,8 @@ jobs:
             # Add UIBackgroundModes for bluetooth-central so iOS does not kill the app when connected
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" ios/App/App/Info.plist || true
             /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string bluetooth-central" ios/App/App/Info.plist || true
+            # "audio" lets the download engine keep running while you use another app (see BackgroundKeeper in PythonHostPlugin.swift)
+            /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string audio" ios/App/App/Info.plist || true
           fi
 
           # Force deployment target to iOS 15.0 in Podfile and Xcode Project
