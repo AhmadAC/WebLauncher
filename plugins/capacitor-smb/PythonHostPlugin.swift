@@ -1,6 +1,7 @@
 import Foundation
 import Capacitor
 import AVFoundation
+import UIKit
 
 // Starts the embedded CPython (Python.framework, wired in by the build workflow) and runs the Video Saver
 // engine (plugins/python-ios/app/vs_ios.py) on a background thread. The engine is a small HTTP server on
@@ -22,6 +23,131 @@ private let mergeCallback: MergeFn = { video, audio, out in
     return PythonHostPlugin.mergeAV(video: String(cString: video), audio: String(cString: audio), out: String(cString: out))
 }
 
+// Keeps the app running in the background while downloads are active, so the engine (which lives inside
+// this process) is not frozen when you switch to another app. It watches the engine's job list; while a
+// job is queued or running it plays an inaudible looping sound (UIBackgroundModes "audio", mixed with
+// other apps so it never interrupts your music) and holds a background task. When all jobs are done it
+// stops after a short grace period, so there is no battery cost when idle.
+final class BackgroundKeeper {
+    static let shared = BackgroundKeeper()
+
+    private let queue = DispatchQueue(label: "vs.background-keeper")
+    private var timer: DispatchSourceTimer?
+    private var player: AVAudioPlayer?
+    private var task: UIBackgroundTaskIdentifier = .invalid
+    private var idleTicks = 0
+    private var running = false
+
+    func start() {
+        queue.async {
+            if self.timer != nil { return }
+            let t = DispatchSource.makeTimerSource(queue: self.queue)
+            t.schedule(deadline: .now() + 2, repeating: 3)
+            t.setEventHandler { [weak self] in self?.tick() }
+            t.resume()
+            self.timer = t
+            NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.tick() }
+            }
+            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+                guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                self?.queue.async {
+                    guard let self = self, self.running else { return }
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    self.player?.play()
+                }
+            }
+        }
+    }
+
+    private func tick() {
+        if hasActiveJobs() {
+            engage()
+        } else if running {
+            idleTicks += 1
+            if idleTicks >= 6 { disengage() }      // ~18 s grace so a queue of several videos is not cut between items
+        }
+    }
+
+    private func hasActiveJobs() -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(PythonHostPlugin.enginePort)/api/jobs") else { return false }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2
+        let done = DispatchSemaphore(value: 0)
+        var active = false
+        URLSession.shared.dataTask(with: request) { data, _, _ in
+            if let data = data,
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let jobs = object["jobs"] as? [[String: Any]] {
+                active = jobs.contains { job in
+                    let status = job["status"] as? String
+                    return status == "queued" || status == "running"
+                }
+            }
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 3)
+        return active
+    }
+
+    private func engage() {
+        idleTicks = 0
+        if running {
+            if let p = player, !p.isPlaying { p.play() }
+            return
+        }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let p = try AVAudioPlayer(data: BackgroundKeeper.silence())
+            p.numberOfLoops = -1
+            p.prepareToPlay()
+            p.play()
+            player = p
+        } catch {
+            return
+        }
+        DispatchQueue.main.async {
+            if self.task == .invalid {
+                self.task = UIApplication.shared.beginBackgroundTask(withName: "vs-download") { [weak self] in self?.endTask() }
+            }
+        }
+        running = true
+    }
+
+    private func disengage() {
+        player?.stop()
+        player = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        DispatchQueue.main.async { self.endTask() }
+        running = false
+        idleTicks = 0
+    }
+
+    private func endTask() {
+        if task != .invalid {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+    }
+
+    // One second of silent 8 kHz 16-bit mono PCM as an in-memory WAV file.
+    private static func silence() -> Data {
+        let rate = 8000
+        let samples = rate
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        d.append(contentsOf: Array("RIFF".utf8)); u32(UInt32(36 + samples * 2)); d.append(contentsOf: Array("WAVE".utf8))
+        d.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(1); u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(UInt32(samples * 2))
+        d.append(Data(count: samples * 2))
+        return d
+    }
+}
+
 @objc(PythonHostPlugin)
 public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PythonHostPlugin"
@@ -32,6 +158,7 @@ public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private static let port = 8765
+    static var enginePort: Int { port }
     private static let lock = NSLock()
     private static var started = false
     private static var lastError = ""
@@ -71,6 +198,7 @@ public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func start(_ call: CAPPluginCall) {
+        BackgroundKeeper.shared.start()
         PythonHostPlugin.lock.lock()
         if PythonHostPlugin.started {
             PythonHostPlugin.lock.unlock()
