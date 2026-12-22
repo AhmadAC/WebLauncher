@@ -302,6 +302,20 @@ function launcherHaptic(d) {
   for (const t of ticks) (+t > 0) ? setTimeout(tick, Math.min(+t, 1000)) : tick();
 }
 
+async function githubAuth(d) {
+  const url = d.step === 'code' ? 'https://github.com/login/device/code'
+    : d.step === 'token' ? 'https://github.com/login/oauth/access_token' : null;
+  if (!url) throw new Error('unknown login step');
+  const cap = window.Capacitor;
+  const http = cap && cap.Plugins && cap.Plugins.CapacitorHttp;
+  if (!http && !(cap && cap.nativePromise)) throw new Error('Native HTTP is not available in this build');
+  const data = {};
+  for (const k of ['client_id', 'scope', 'device_code', 'grant_type']) if (d.params && d.params[k] != null) data[k] = String(d.params[k]);
+  const options = { url, method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, data, connectTimeout: 15000, readTimeout: 15000 };
+  const res = await (http ? http.request(options) : cap.nativePromise('CapacitorHttp', 'request', options));
+  return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
+}
+
 window.addEventListener('message', async (ev) => {
   const d = ev.data;
   if (!d || !d.__wlcap) return;
@@ -317,6 +331,9 @@ window.addEventListener('message', async (ev) => {
       return reply({ ok: true, has });
     }
     if (d.op === 'haptic') { launcherHaptic(d); return reply({ ok: true }); }
+    // GitHub "device flow" login. github.com refuses these requests from a web page, so they go through Capacitor's
+    // native HTTP. Only these two fixed addresses can be reached: apps do not get a general CORS bypass.
+    if (d.op === 'githubAuth') return reply({ ok: true, result: await githubAuth(d) });
     // A small key/value store in the launcher's own (stable) storage, so an app's save data survives even if the
     // app's own origin changes or its storage is wiped. Included in "Export All" backups with the other launcher data.
     if (d.op === 'kvGet' || d.op === 'kvSet') {
