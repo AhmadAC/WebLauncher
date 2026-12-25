@@ -13,7 +13,8 @@ public class LidarScanPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "LidarScan"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "isSupported", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "scan", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "scan", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise)
     ]
 
     private var busy = false
@@ -54,6 +55,24 @@ public class LidarScanPlugin: CAPPlugin, CAPBridgedPlugin {
             let host = UIHostingController(rootView: view)
             host.modalPresentationStyle = .fullScreen
             presenter.present(host, animated: true)
+        }
+    }
+
+    /// read({ name? }) -> { name, data (base64) }. Without a name, returns the newest scan.
+    @objc func read(_ call: CAPPluginCall) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let scans = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Scans", isDirectory: true)
+            // names are scan-<unix time>.usdz, so the last one sorted is the newest
+            let names = ((try? fm.contentsOfDirectory(atPath: scans.path)) ?? [])
+                .filter { $0.hasSuffix(".usdz") }.sorted()
+            let asked = call.getString("name") ?? ""
+            guard let name = asked.isEmpty ? names.last : names.first(where: { $0 == asked }),
+                  let data = try? Data(contentsOf: scans.appendingPathComponent(name)) else {
+                return call.reject("No saved scan found")
+            }
+            call.resolve(["name": name, "data": data.base64EncodedString()])
         }
     }
 
