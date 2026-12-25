@@ -62,7 +62,7 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string 'WebLauncher connects to and controls ESP32 and BLE peripherals.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSBluetoothAlwaysUsageDescription 'WebLauncher connects to and controls ESP32 and BLE peripherals.'" ios/App/App/Info.plist
             /usr/libexec/PlistBuddy -c "Add :NSBluetoothPeripheralUsageDescription string 'WebLauncher communicates with nearby ESP32 devices.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSBluetoothPeripheralUsageDescription 'WebLauncher communicates with nearby ESP32 devices.'" ios/App/App/Info.plist
             /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'WebLauncher discovers and communicates with companion apps and SMB shares on your local Wi-Fi network.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'WebLauncher discovers and communicates with companion apps and SMB shares on your local Wi-Fi network.'" ios/App/App/Info.plist
-            /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'WebLauncher uses the camera when launched apps scan QR codes.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'WebLauncher uses the camera when launched apps scan QR codes.'" ios/App/App/Info.plist
+            /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'WebLauncher uses the camera when launched apps scan QR codes or 3D objects.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSCameraUsageDescription 'WebLauncher uses the camera when launched apps scan QR codes or 3D objects.'" ios/App/App/Info.plist
 
             # Bonjour service discovery for local SMB shares
             /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" ios/App/App/Info.plist || true
@@ -277,6 +277,24 @@ jobs:
           RUBY
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('HapticsPlugin')){c.packageClassList.push('HapticsPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('HapticsPlugin added to packageClassList')}"
+
+      # LiDAR Object Capture for the 3D Scanner web app (iOS 17+ at run time)
+      - name: Wire LidarScan plugin
+        run: |
+          cp -f plugins/capacitor-smb/LidarScanPlugin.swift ios/App/App/LidarScanPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'LidarScanPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('LidarScanPlugin.swift')])
+          end
+          project.save
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('LidarScanPlugin')){c.packageClassList.push('LidarScanPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2))}"
 
       # Native Google sign-in page for Video Saver (hands YouTube login cookies to the engine)
       - name: Wire YouTube login plugin
