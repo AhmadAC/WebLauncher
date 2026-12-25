@@ -128,7 +128,12 @@ private struct LidarScanView: View {
                 Button("Continue") { _ = session.startDetecting() }.buttonStyle(.borderedProminent)
             case .detecting:
                 Text("Fit the box around the object").foregroundColor(.white)
-                Button("Start capture") { session.startCapturing() }.buttonStyle(.borderedProminent)
+                Text("Box in the wrong place? Tap Re-aim, then point at the object again.")
+                    .font(.caption).foregroundColor(.white)
+                HStack(spacing: 12) {
+                    Button("Re-aim box") { _ = session.resetDetection() }.buttonStyle(.bordered).tint(.white)
+                    Button("Start capture") { session.startCapturing() }.buttonStyle(.borderedProminent)
+                }
             case .capturing:
                 Text(session.userCompletedScanPass ? "Full circle done. Tap Finish." : "Walk slowly around the object")
                     .foregroundColor(.white)
