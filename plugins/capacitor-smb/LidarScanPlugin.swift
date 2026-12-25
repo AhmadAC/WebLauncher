@@ -14,7 +14,8 @@ public class LidarScanPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "isSupported", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scan", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "read", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "list", returnType: CAPPluginReturnPromise)
     ]
 
     private var busy = false
@@ -55,6 +56,26 @@ public class LidarScanPlugin: CAPPlugin, CAPBridgedPlugin {
             let host = UIHostingController(rootView: view)
             host.modalPresentationStyle = .fullScreen
             presenter.present(host, animated: true)
+        }
+    }
+
+    /// list() -> { files: [{ name, size, time (ms) }] }, newest first
+    @objc func list(_ call: CAPPluginCall) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let scans = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Scans", isDirectory: true)
+            let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+            let urls = (try? fm.contentsOfDirectory(at: scans, includingPropertiesForKeys: keys)) ?? []
+            let files: [[String: Any]] = urls.filter { $0.pathExtension == "usdz" }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+                .map { url in
+                    let info = try? url.resourceValues(forKeys: Set(keys))
+                    return ["name": url.lastPathComponent,
+                            "size": info?.fileSize ?? 0,
+                            "time": (info?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000]
+                }
+            call.resolve(["files": files])
         }
     }
 
