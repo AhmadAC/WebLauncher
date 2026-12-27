@@ -149,12 +149,13 @@ final class BackgroundKeeper {
 }
 
 @objc(PythonHostPlugin)
-public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
+public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     public let identifier = "PythonHostPlugin"
     public let jsName = "PythonHost"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exportFiles", returnType: CAPPluginReturnPromise)
     ]
 
     private static let port = 8765
@@ -220,6 +221,51 @@ public class PythonHostPlugin: CAPPlugin, CAPBridgedPlugin {
         thread.stackSize = 16 * 1024 * 1024
         thread.start()
         call.resolve(result())
+    }
+
+    // Hands downloaded files to the iOS "save to" screen, so they can go anywhere the Files app can reach
+    // (for example On My iPhone, outside LiveContainer). iOS copies or moves the file itself, so size does
+    // not matter: nothing is loaded into the web view.
+    private var exportCall: CAPPluginCall?
+
+    @objc func exportFiles(_ call: CAPPluginCall) {
+        let names = call.getArray("names", String.self) ?? []
+        let move = call.getBool("move") ?? false
+        let folder = URL(fileURLWithPath: PythonHostPlugin.downloadsDir, isDirectory: true)
+        let urls: [URL] = names.compactMap { name in
+            // plain file names from the downloads folder only
+            guard !name.isEmpty, !name.hasPrefix("."), name == (name as NSString).lastPathComponent else { return nil }
+            let url = folder.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        if urls.isEmpty {
+            call.reject("Those files are no longer there.")
+            return
+        }
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController else {
+                call.reject("Could not open the Files screen.")
+                return
+            }
+            if self.exportCall != nil || host.presentedViewController != nil {
+                call.reject("Another screen is already open.")
+                return
+            }
+            let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: !move)
+            picker.delegate = self
+            self.exportCall = call
+            host.present(picker, animated: true)
+        }
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        exportCall?.resolve(["done": true, "count": urls.count])
+        exportCall = nil
+    }
+
+    public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        exportCall?.resolve(["done": false, "count": 0])
+        exportCall = nil
     }
 
     private static func fail(_ message: String) {
