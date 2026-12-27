@@ -10,6 +10,9 @@ on:
 jobs:
   build:
     runs-on: macos-latest
+    # lets the last step publish the IPA as a release, which "Check for Updates" reads
+    permissions:
+      contents: write
 
     steps:
       # Step 1: Check out repository code
@@ -44,6 +47,9 @@ jobs:
 
           # Copy any companion modules, assets, and styles into web root
           cp -r *.css *.js assets modules www/ 2>/dev/null || true
+
+          # The app compares this number with the newest release
+          echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\"}" > www/version.json
 
       # Step 4: Configure Capacitor, Deployment Target, and Native SMB (SPM)
       - name: Configure Capacitor iOS Platform
@@ -412,3 +418,18 @@ jobs:
           name: WebLauncher-IPA
           path: build/IPA/WebLauncher.ipa
           retention-days: 14
+
+      # Step 8: Publish the IPA as a release so the app can find and install it
+      - name: Publish release for in-app updates
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          # "Re-run jobs" keeps the same number, so replace the file if the release already exists
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/IPA/WebLauncher.ipa --clobber
+          else
+            gh release create "$TAG" build/IPA/WebLauncher.ipa \
+              --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --notes "Commit ${{ github.sha }}" --latest
+          fi
