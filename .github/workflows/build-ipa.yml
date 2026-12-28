@@ -302,6 +302,25 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('LidarScanPlugin')){c.packageClassList.push('LidarScanPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2))}"
 
+      # Duplicate photo finder (used by the Python app's Tools tab)
+      - name: Wire PhotoDupes plugin
+        run: |
+          cp -f plugins/capacitor-smb/PhotoDupesPlugin.swift ios/App/App/PhotoDupesPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'PhotoDupesPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('PhotoDupesPlugin.swift')])
+          end
+          project.save
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('PhotoDupesPlugin')){c.packageClassList.push('PhotoDupesPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2))}"
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'WebLauncher shows your duplicate photos so you can delete the extra copies.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSPhotoLibraryUsageDescription 'WebLauncher shows your duplicate photos so you can delete the extra copies.'" ios/App/App/Info.plist
+
       # Native Google sign-in page for Video Saver (hands YouTube login cookies to the engine)
       - name: Wire YouTube login plugin
         run: |

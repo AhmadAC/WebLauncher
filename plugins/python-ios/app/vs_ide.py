@@ -1262,8 +1262,10 @@ def _body(h, limit=80_000_000):
         raise IdeError('That is too large to upload', 413)
     if not n:
         return {}
+    data = h.rfile.read(n)
+    h._body_cache = data            # marks the body as read, so the engine does not swallow the next request
     try:
-        return json.loads(h.rfile.read(n) or b'{}')
+        return json.loads(data or b'{}')
     except ValueError:
         raise IdeError('Bad request body')
 
