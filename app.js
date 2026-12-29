@@ -3,6 +3,9 @@
 // =========================================================================
 
 import * as folders from './modules/folders.js';
+import * as home from './modules/home.js';
+import { installFromLink } from './modules/githubInstall.js';
+import { openStorage } from './modules/storage.js';
 
 let loggerMod = {};
 let dbMod = {};
@@ -544,6 +547,10 @@ function safeCollapseFloatingMenu() {
 }
 
 function safeLaunchApp(app) {
+  if (app && app.id != null) {
+    home.noteLaunch(app.id);
+    renderRecents();
+  }
   if (typeof runtimeMod.launchApp === 'function') {
     try {
       const res = runtimeMod.launchApp(app, showToast, safeCollapseFloatingMenu);
@@ -800,10 +807,10 @@ function tileFaceStyle(app) {
     `box-shadow:${shadow}; ${extra} cursor:pointer; pointer-events:none;`;
 }
 
-function iconMarkup(app) {
+function iconMarkup(app, mini) {
   return app.icon
-    ? `<img src="${app.icon}" style="width:62%; height:62%; object-fit:contain; pointer-events:none;" alt="icon" />`
-    : `<span style="font-size:1.6rem; font-weight:700; letter-spacing:-0.03em;">${escapeHtml(String(app.name || '?').charAt(0).toUpperCase())}</span>`;
+    ? `<img src="${app.icon}" style="width:${mini ? 82 : 62}%; height:${mini ? 82 : 62}%; object-fit:contain; pointer-events:none;" alt="icon" />`
+    : `<span style="font-size:${mini ? '2.7rem' : '1.6rem'}; font-weight:${mini ? 800 : 700}; letter-spacing:-0.03em;">${escapeHtml(String(app.name || '?').charAt(0).toUpperCase())}</span>`;
 }
 
 function findApp(id) {
@@ -811,7 +818,7 @@ function findApp(id) {
 }
 
 function findTileEl(id) {
-  return Array.from(document.querySelectorAll('#app-grid > [data-app-id], #folder-grid > [data-app-id]')).find(el => el.dataset.appId === String(id)) || null;
+  return Array.from(document.querySelectorAll('#app-grid > [data-app-id], #folder-grid > [data-app-id], #dock > [data-app-id]')).find(el => el.dataset.appId === String(id)) || null;
 }
 
 function refreshTileFace(app) {
@@ -963,7 +970,10 @@ export function renderLauncher() {
   const byKey = new Map(apps.map(x => [folders.appKey(x.id), x]));
   if (query) visible.forEach(app => grid.appendChild(makeAppTile(app, false)));
   else fillGrid(grid, null, byKey);
+  renderDock(byKey);
   renderFolderOverlay(byKey);
+  renderRecents();
+  home.renderBackupNudge(appsLoaded && apps.length > 0 && !query, () => openModal('backup-modal'));
 
   if (!isEditMode && !query && apps.length > 0) {
     const addTile = document.createElement('div');
@@ -977,6 +987,38 @@ export function renderLauncher() {
     `;
     grid.appendChild(addTile);
   }
+}
+
+// =========================================================================
+// DOCK AND RECENTLY USED
+// =========================================================================
+function renderDock(byKey) {
+  const dock = document.getElementById('dock');
+  if (!dock) return;
+  dock.innerHTML = '';
+  folders.visible(folders.DOCK, byKey).slice(0, folders.DOCK_MAX).forEach(key => {
+    const folder = folders.folderOf(key);
+    dock.appendChild(folder ? makeFolderTile(key, folder, byKey) : makeAppTile(byKey.get(key), true));
+  });
+  dock.classList.toggle('empty', !dock.children.length);
+}
+
+function renderRecents() {
+  const row = document.getElementById('recents');
+  if (!row) return;
+  const list = home.recentIds().map(findApp).filter(Boolean).slice(0, 4);
+  const show = list.length > 0 && apps.length > 4 && !searchQuery.trim() && !isEditMode;
+  row.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  row.innerHTML = '<div class="style-section-label">Recently used</div><div class="recents-row"></div>';
+  list.forEach(app => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'recent app-press';
+    b.innerHTML = `<span class="recent-face"><span style="${tileFaceStyle(app)} transform:scale(0.647); transform-origin:0 0;">${iconMarkup(app)}</span></span><span class="recent-name">${escapeHtml(app.name)}</span>`;
+    b.onclick = () => safeLaunchApp(app);
+    row.lastChild.appendChild(b);
+  });
 }
 
 // =========================================================================
@@ -1071,6 +1113,8 @@ function refreshStyleModal() {
   if (preview) { preview.style.cssText = tileFaceStyle(app); preview.innerHTML = iconMarkup(app); }
   const nameEl = document.getElementById('style-app-name');
   if (nameEl) nameEl.textContent = app.name;
+  const dockBtn = document.getElementById('btn-style-dock');
+  if (dockBtn) dockBtn.textContent = folders.isPinned(folders.appKey(app.id)) ? 'Remove from Dock' : 'Pin to Dock';
 
   document.querySelectorAll('#style-modal .swatch').forEach(sw => {
     const m = sw.dataset.mode, v = sw.dataset.value;
@@ -1370,13 +1414,15 @@ function fillGrid(grid, fid, byKey) {
 }
 
 // A small picture of what is inside: apps as tiny icons, sub-folders as tiny grids.
-function miniMarkup(key, byKey) {
-  const cell = 'width:17px; height:17px; overflow:hidden; border-radius:4px;';
+// With four or fewer things the icons are drawn bigger (2 x 2 instead of 3 x 3).
+function miniMarkup(key, byKey, size) {
+  const cell = `width:${size}px; height:${size}px; overflow:hidden; border-radius:${Math.round(size / 4)}px;`;
   if (folders.folderOf(key)) {
-    return `<div style="${cell} background:rgba(255,255,255,0.3); display:grid; grid-template-columns:5px 5px; gap:2px; place-content:center;">${'<i style="width:5px; height:5px; border-radius:1px; background:#fff;"></i>'.repeat(4)}</div>`;
+    const dot = Math.round(size * 0.3);
+    return `<div style="${cell} background:rgba(255,255,255,0.3); display:grid; grid-template-columns:${dot}px ${dot}px; gap:2px; place-content:center;">${`<i style="width:${dot}px; height:${dot}px; border-radius:1px; background:#fff;"></i>`.repeat(4)}</div>`;
   }
   const app = byKey.get(key);
-  return `<div style="${cell}"><div style="${tileFaceStyle(app)} transform:scale(0.25); transform-origin:0 0; box-shadow:none;">${iconMarkup(app)}</div></div>`;
+  return `<div style="${cell}"><div style="${tileFaceStyle(app)} transform:scale(${size / 68}); transform-origin:0 0; box-shadow:none;">${iconMarkup(app, true)}</div></div>`;
 }
 
 function makeFolderTile(key, folder, byKey) {
@@ -1390,10 +1436,12 @@ function makeFolderTile(key, folder, byKey) {
     openPath.push(fid);
     renderLauncher();
   };
-  const inside = folders.visible(fid, byKey).slice(0, 9).map(k => miniMarkup(k, byKey)).join('');
+  const keys = folders.visible(fid, byKey).slice(0, 9);
+  const big = keys.length <= 4;
+  const inside = keys.map(k => miniMarkup(k, byKey, big ? 26 : 17)).join('');
   tile.innerHTML = `
     <div class="${isEditMode ? 'jiggle' : ''}">
-      <div class="tile-face folder-face">${inside}</div>
+      <div class="tile-face folder-face${big ? ' few' : ''}">${inside}</div>
     </div>
     <span style="margin-top:8px; font-size:12px; font-weight:600; color:rgba(255,255,255,0.9); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:80px; text-align:center; pointer-events:none;">${escapeHtml(folder.name)}</span>`;
   attachDrag(tile);
@@ -1480,7 +1528,8 @@ function beginDrag() {
   ghost.style.cssText = `position:fixed; margin:0; width:${rect.width}px; height:${rect.height}px; left:${rect.left}px; top:${rect.top}px;`;
   document.body.appendChild(ghost);
   tile.classList.add('is-placeholder');
-  drag = { tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, target: null, outside: false, hover: '', dwell: null, slot: null, scrollTimer: setInterval(autoScrollTick, 16) };
+  document.body.classList.add('dragging-tile');
+  drag = { overDock: false, tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, target: null, outside: false, hover: '', dwell: null, slot: null, scrollTimer: setInterval(autoScrollTick, 16) };
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
 }
 
@@ -1543,6 +1592,19 @@ function updateDrag() {
   ghost.style.left = (press.x - drag.offX) + 'px';
   ghost.style.top = (press.y - drag.offY) + 'px';
 
+  // Over the dock: pin it there (or rearrange the dock)
+  const dock = document.getElementById('dock');
+  const inDock = tile.parentElement === dock;
+  drag.overDock = !!dock && !tile.closest('#folder-grid') && within(press.x, press.y, dock.getBoundingClientRect());
+  dock?.classList.toggle('drop-in', drag.overDock && !inDock);
+  if (drag.overDock !== inDock) {
+    // Pinning, or pulling something out of the dock: nothing else should move
+    drag.slot = null;
+    setTarget(null);
+    dwell('', 0);
+    return;
+  }
+
   const panel = tile.closest('#folder-panel');
   drag.outside = !!panel && !within(press.x, press.y, panel.getBoundingClientRect());
   panel?.classList.toggle('drop-out', drag.outside);
@@ -1571,6 +1633,7 @@ function updateDrag() {
 
 function autoScrollTick() {
   if (!drag || !press || drag.outside) return;
+  if (drag.overDock || drag.tile.parentElement?.id === 'dock') return;
   const scroller = drag.tile.closest('#folder-panel') || getScrollerEl();
   const r = scroller.getBoundingClientRect(), zone = 56;
   let dy = 0;
@@ -1584,9 +1647,12 @@ function finishPress(e) {
   press = null;
   if (p && p.timer) clearTimeout(p.timer);
   if (!drag) return;
-  const { tile, ghost, scrollTimer, dwell: timer, target, outside, slot } = drag;
+  const { tile, ghost, scrollTimer, dwell: timer, target, outside, slot, overDock } = drag;
+  const inDock = tile.parentElement?.id === 'dock';
+  document.body.classList.remove('dragging-tile');
+  document.getElementById('dock')?.classList.remove('drop-in');
   // Released before the icons had time to make room: move there anyway
-  if (slot && !target && !outside && p && p.moved && e && e.type === 'pointerup') takeSlot(slot);
+  if (slot && !target && !outside && overDock === inDock && p && p.moved && e && e.type === 'pointerup') takeSlot(slot);
   drag = null;
   clearInterval(scrollTimer);
   clearTimeout(timer);
@@ -1601,7 +1667,14 @@ function finishPress(e) {
     // Held and released without moving: start jiggling, like iOS
     if (!isEditMode) document.getElementById('edit-toggle-btn')?.click();
   } else if (!cancelled) {
-    if (outside && fid) { folders.moveOut(tile.dataset.key, fid); openPath.pop(); }
+    const key = tile.dataset.key;
+    if (overDock && !inDock) {
+      if (!folders.pin(key, new Set(apps.map(a => folders.appKey(a.id))))) showToast('The dock is full (4). Drag one out first.');
+    } else if (inDock && !overDock) {
+      const under = Array.from(document.querySelectorAll('#app-grid > [data-key]')).find(t => within(p.x, p.y, t.getBoundingClientRect()));
+      folders.unpin(key, under?.dataset.key);
+    } else if (inDock) folders.reorder(folders.DOCK, Array.from(tile.parentElement.children).map(t => t.dataset.key).filter(Boolean));
+    else if (outside && fid) { folders.moveOut(tile.dataset.key, fid); openPath.pop(); }
     else if (target) folders.combine(tile.dataset.key, target.dataset.key);
     else folders.reorder(fid, Array.from(tile.parentElement.children).map(t => t.dataset.key).filter(Boolean));
   }
@@ -1643,6 +1716,32 @@ function initDragListeners() {
 // the custom name, icon, tile style, position, GPU mode and saved app data all stay.
 // -------------------------------------------------------------------------
 let updateTargetId = null;
+
+async function installFromGithub() {
+  const input = prompt('GitHub repo (owner/repo), GitHub link, or .zip link:');
+  if (!input || !input.trim()) return;
+  const keepTarget = updateTargetId;   // set when "Update App Files" opened the import screen
+  closeModal('import-modal');
+  updateTargetId = keepTarget;
+  showToast('Downloading...');
+  try {
+    await installFromLink(input, { zip: zipMod, askChoice, ingest: ingestSources, normalize: normalizeSource, log: recordLog });
+  } catch (err) {
+    updateTargetId = null;
+    recordLog('GITHUB_INSTALL_ERR', `${input}: ${err?.stack || err}`);
+    showToast(err?.message || 'Could not install from that link.');
+  }
+}
+
+function toggleDockPin() {
+  const app = findApp(styleTargetId);
+  if (!app) return;
+  const key = folders.appKey(app.id);
+  if (folders.isPinned(key)) folders.unpin(key);
+  else if (!folders.pin(key, new Set(apps.map(a => folders.appKey(a.id))))) return showToast('The dock is full (4). Drag one out first.');
+  renderLauncher();
+  refreshStyleModal();
+}
 
 function openImportModal(updateId = null) {
   const app = updateId != null ? findApp(updateId) : null;
@@ -2051,6 +2150,11 @@ async function buildBackupZip(payloadBase) {
   return zipMod.buildZip(entries);
 }
 
+function backedUp() {
+  home.markBackup();
+  home.renderBackupNudge(false);
+}
+
 async function exportAllApps() {
   if (!apps || apps.length === 0) return showToast("No apps to export!");
   showToast("Preparing backup...");
@@ -2088,7 +2192,7 @@ async function exportAllApps() {
     const zipName = `weblauncher-backup-${day}.zip`;
     recordLog('BACKUP_EXPORT', `ZIP: ${stats}, ${apps.filter(a => zipMod.isMultiFileApp(a)).length} app ZIP(s), ${(blob.size / 1048576).toFixed(1)} MB`);
     const res = await deliverBlob(blob, zipName, 'application/zip');
-    if (res === 'saved') { closeModal('backup-modal'); showToast(`Saved "${zipName}"`); }
+    if (res === 'saved') { backedUp(); closeModal('backup-modal'); showToast(`Saved "${zipName}"`); }
     else if (res === 'failed') showToast("Failed to save backup.");
     return;
   }
@@ -2109,7 +2213,7 @@ async function exportAllApps() {
 
   const res = await deliverBlob(new Blob([jsonStr], { type: 'application/json' }), filename, 'application/json');
   if (res === 'cancelled') return;
-  if (res === 'saved') { closeModal('backup-modal'); return showToast(`Saved "${filename}"`); }
+  if (res === 'saved') { backedUp(); closeModal('backup-modal'); return showToast(`Saved "${filename}"`); }
 
   // Clipboard as last resort
   navigator.clipboard.writeText(jsonStr).then(() => showToast("Backup JSON copied to clipboard!")).catch(() => showToast("Failed to export backup."));
@@ -2252,7 +2356,7 @@ function bindUIEvents() {
       editBtn.innerText = isEditMode ? 'Done' : 'Edit';
       editBtn.style.background = isEditMode ? '#0A84FF' : 'rgba(255,255,255,0.1)';
       const hint = byId('footer-hint');
-      if (hint) hint.innerText = isEditMode ? 'Drag to reorder · Hold one app on another to make a folder · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
+      if (hint) hint.innerText = isEditMode ? 'Drag to reorder · Hold on another app for a folder · Drag to the bottom to dock · Tap to edit' : 'Tap an app to launch full-screen';
       renderLauncher();
     };
   }
@@ -2264,6 +2368,19 @@ function bindUIEvents() {
   if (byId('btn-save-rename')) byId('btn-save-rename').onclick = saveRename;
   if (byId('btn-save-crash-log')) byId('btn-save-crash-log').onclick = downloadAppLogs;
   if (byId('btn-export-all')) byId('btn-export-all').onclick = exportAllApps;
+  if (byId('btn-storage')) byId('btn-storage').onclick = () => {
+    closeModal('backup-modal');
+    openStorage({
+      getApps: () => apps,
+      loadTrash: () => typeof dbMod.loadTrashRecords === 'function' ? dbMod.loadTrashRecords() : [],
+      emptyTrash: async () => { await dbMod.emptyTrash(); await updateTrashBadge(); },
+      trashApp: async (id) => { await dbMod.moveAppToTrash(id); await refreshApps(); await updateTrashBadge(); },
+      log: recordLog,
+      toast: showToast
+    }).catch((err) => { recordLog('STORAGE_ERR', String(err?.stack || err)); showToast('Could not open Storage.'); });
+  };
+  if (byId('btn-github-install')) byId('btn-github-install').onclick = installFromGithub;
+  if (byId('btn-style-dock')) byId('btn-style-dock').onclick = toggleDockPin;
   if (byId('btn-restore-backup')) byId('btn-restore-backup').onclick = () => triggerPicker('backup-picker');
   if (byId('btn-open-trash')) byId('btn-open-trash').onclick = openTrash;
   if (byId('btn-trash-restore-all')) byId('btn-trash-restore-all').onclick = restoreAllFromTrash;

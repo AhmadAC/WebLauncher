@@ -75,6 +75,26 @@ async function showChanges(mine, release, parent) {
   list.textContent = files.map(f => `${f.filename}  +${f.additions} -${f.deletions}${f.status === 'modified' ? '' : ' (' + f.status + ')'}`).join('\n');
 }
 
+const BADGE_KEY = 'weblauncher_latest_build_v1';
+const RECHECK_MS = 30 * 60 * 1000;
+
+// A red dot on the backup button (and on Check for Updates) when a newer build is published.
+// Silent: no connection or a GitHub limit just means no dot this time.
+async function badge(check) {
+  const mine = await installed();
+  if (!mine.build) return;
+  let cache = null;
+  try { cache = JSON.parse(localStorage.getItem(BADGE_KEY) || 'null'); } catch (e) { /* check again */ }
+  if (!cache || Date.now() - cache.at > RECHECK_MS) {
+    try {
+      cache = { at: Date.now(), build: (await latestRelease()).build };
+      localStorage.setItem(BADGE_KEY, JSON.stringify(cache));
+    } catch (e) { if (!cache) return; }
+  }
+  const newer = cache.build > mine.build;
+  for (const node of [document.getElementById('btn-open-backup'), check]) node?.classList.toggle('has-update', newer);
+}
+
 function setup() {
   const cap = window.Capacitor;
   const anchor = document.getElementById('btn-export-all');
@@ -84,6 +104,8 @@ function setup() {
   const panel = make('div', '', 'display:none; flex-direction:column; gap:8px;');
   anchor.before(check, panel);
   check.type = 'button';
+  badge(check).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) badge(check).catch(() => {}); });
 
   check.onclick = async () => {
     check.disabled = true; check.textContent = 'Checking...';

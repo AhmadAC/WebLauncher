@@ -1,7 +1,7 @@
 // =========================================================================
 // HOME-SCREEN FOLDERS (folders may contain folders)
 // Apps are never modified. The layout is a small tree kept in localStorage:
-//   { root: [key], folders: { id: { name, items: [key] } } }   key = "a:<appId>" or "f:<folderId>"
+//   { root: [key], folders: { id: { name, items: [key] } }, dock: [key] }   key = "a:<appId>" or "f:<folderId>"
 // =========================================================================
 export const LAYOUT_KEY = 'weblauncher_folders_v1';
 
@@ -9,19 +9,21 @@ let layout = read();
 function read() {
   try {
     const l = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null');
-    if (l && Array.isArray(l.root) && l.folders) return l;
+    if (l && Array.isArray(l.root) && l.folders) { if (!Array.isArray(l.dock)) l.dock = []; return l; }
   } catch (_) {}
-  return { root: [], folders: {} };
+  return { root: [], folders: {}, dock: [] };
 }
 function save() { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (_) {} }
 
 export const appKey = (id) => 'a:' + id;
 export const folderOf = (key) => key && key.startsWith('f:') ? layout.folders[key.slice(2)] : null;
-const listOf = (fid) => fid ? layout.folders[fid].items : layout.root;
+export const DOCK = '@dock';
+export const DOCK_MAX = 4;
+const listOf = (fid) => fid === DOCK ? layout.dock : fid ? layout.folders[fid].items : layout.root;
 
 // Apps that are in no folder and not yet listed go to the end of the home screen.
 export function sync(apps) {
-  const listed = new Set(layout.root);
+  const listed = new Set([...layout.root, ...layout.dock]);
   Object.values(layout.folders).forEach(f => f.items.forEach(k => listed.add(k)));
   const fresh = apps.map(a => appKey(a.id)).filter(k => !listed.has(k));
   if (fresh.length) { layout.root.push(...fresh); save(); }
@@ -40,12 +42,13 @@ export const countApps = (key, live) => appsIn(key, live).length;
 // Entries to show in a folder (null = home screen). Deleted apps stay listed but hidden,
 // so restoring one from Trash puts it back where it was.
 export function visible(fid, live) {
-  if (fid && !layout.folders[fid]) return [];
+  if (fid && fid !== DOCK && !layout.folders[fid]) return [];
   return listOf(fid).filter(k => appsIn(k, live).length > 0);
 }
 
 function parentOf(key) {
   if (layout.root.includes(key)) return null;
+  if (layout.dock.includes(key)) return DOCK;
   return Object.keys(layout.folders).find(id => layout.folders[id].items.includes(key));
 }
 function detach(key) {
@@ -53,7 +56,7 @@ function detach(key) {
   if (p === undefined) return;
   const list = listOf(p);
   list.splice(list.indexOf(key), 1);
-  if (p && !list.length) { detach('f:' + p); delete layout.folders[p]; }
+  if (p && p !== DOCK && !list.length) { detach('f:' + p); delete layout.folders[p]; }
 }
 
 // Drop an app onto something: into a folder, or make a new folder from two apps.
@@ -66,7 +69,7 @@ export function combine(dragKey, targetKey) {
     target.items.push(dragKey);
   } else {
     const parent = parentOf(targetKey);
-    if (parent === undefined) return;
+    if (parent === undefined || parent === DOCK) return;
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const list = listOf(parent);
     list[list.indexOf(targetKey)] = 'f:' + id;       // the folder takes the target's place
@@ -79,7 +82,7 @@ export function combine(dragKey, targetKey) {
 
 // New order of the tiles shown in one folder; hidden entries are kept at the end.
 export function reorder(fid, keys) {
-  if (fid && !layout.folders[fid]) return;
+  if (fid && fid !== DOCK && !layout.folders[fid]) return;
   const list = listOf(fid);
   const next = [...keys.filter(k => list.includes(k)), ...list.filter(k => !keys.includes(k))];
   list.splice(0, list.length, ...next);
@@ -88,11 +91,33 @@ export function reorder(fid, keys) {
 
 // Move a tile out of folder `fid` to the level above it.
 export function moveOut(key, fid) {
-  const above = parentOf('f:' + fid);
+  let above = parentOf('f:' + fid);
   if (above === undefined) return;
+  if (above === DOCK) above = null;   // the dock is for pinning only
   const list = listOf(above);       // grab before detach, which may delete an emptied folder
   detach(key);
   list.push(key);
+  save();
+}
+
+export const isPinned = (key) => layout.dock.includes(key);
+
+// Pin to the dock. Returns false when it is already full.
+export function pin(key, live) {
+  if (isPinned(key)) return true;
+  if (visible(DOCK, live).length >= DOCK_MAX) return false;
+  detach(key);
+  layout.dock.push(key);
+  save();
+  return true;
+}
+
+// Back to the home screen, at the end or in front of `beforeKey`.
+export function unpin(key, beforeKey) {
+  if (!isPinned(key)) return;
+  detach(key);
+  const at = layout.root.indexOf(beforeKey);
+  if (at < 0) layout.root.push(key); else layout.root.splice(at, 0, key);
   save();
 }
 
@@ -106,7 +131,8 @@ export const exportLayout = () => JSON.parse(JSON.stringify(layout));
 export function importLayout(other) {
   if (!other || !Array.isArray(other.root) || !other.folders) return;
   const mine = layout;
-  const used = new Set(other.root);
+  const dock = (other.dock && other.dock.length ? other.dock : mine.dock).slice(0, DOCK_MAX);
+  const used = new Set([...other.root, ...dock]);
   const folders = { ...other.folders };
   Object.values(folders).forEach(f => f.items.forEach(k => used.add(k)));
   for (const [id, f] of Object.entries(mine.folders)) {
@@ -114,8 +140,8 @@ export function importLayout(other) {
     folders[id] = { name: f.name, items: f.items.filter(k => !used.has(k)) };
   }
   const nested = new Set(Object.values(folders).flatMap(f => f.items));
-  const extra = mine.root.filter(k => !used.has(k));
-  const orphans = Object.keys(folders).map(id => 'f:' + id).filter(k => !nested.has(k) && !other.root.includes(k) && !extra.includes(k));
-  layout = { root: [...other.root, ...extra, ...orphans], folders };
+  const extra = [...mine.root, ...mine.dock].filter(k => !used.has(k));
+  const orphans = Object.keys(folders).map(id => 'f:' + id).filter(k => !nested.has(k) && !dock.includes(k) && !other.root.includes(k) && !extra.includes(k));
+  layout = { root: [...other.root.filter(k => !dock.includes(k)), ...extra, ...orphans], folders, dock };
   save();
 }

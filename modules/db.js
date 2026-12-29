@@ -180,6 +180,16 @@ export function loadTrashFromDB() {
   });
 }
 
+// Full trash records (with files), for measuring how much space they use.
+export function loadTrashRecords() {
+  return new Promise((resolve) => {
+    if (!db) return resolve([]);
+    const req = db.transaction('trash', 'readonly').objectStore('trash').getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => resolve([]);
+  });
+}
+
 // Puts one or more trashed apps back on the home screen. Accepts a trashId or an array.
 // Resolves with the number of apps restored.
 export function restoreFromTrash(trashIds) {

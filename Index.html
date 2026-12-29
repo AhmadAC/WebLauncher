@@ -130,6 +130,34 @@
     #folder-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(76px, 1fr)); gap:24px 10px; justify-items:center; }
     #folder-hint { font-size:11px; color:rgba(255,255,255,0.5); text-align:center; }
 
+    .folder-face.few { grid-template-columns:repeat(2, 26px); grid-auto-rows:26px; gap:4px; padding-top:5px; }
+
+    /* Dock */
+    #dock { position:relative; z-index:20; align-self:center; flex-shrink:0; display:flex; justify-content:space-around; align-items:center; width:calc(100% - 24px); max-width:420px; margin:2px 0; padding:10px 6px; border-radius:30px; background:rgba(255,255,255,0.12); border:1px solid rgba(255,255,255,0.16); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); }
+    #dock > .app-tile > span { display:none; }
+    #dock.empty { display:none; }
+    body.dragging-tile #dock.empty { display:flex; min-height:90px; border-style:dashed; }
+    body.dragging-tile #dock.empty::after { content:'Drop here to pin to the dock'; font-size:12px; color:rgba(255,255,255,0.6); }
+    #dock.drop-in { background:rgba(10,132,255,0.35); border-color:#0A84FF; }
+
+    /* Recently used */
+    #recents { padding-top:4px; }
+    .recents-row { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; padding-bottom:8px; border-bottom:1px solid rgba(255,255,255,0.1); }
+    .recent { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:0; background:none; color:rgba(255,255,255,0.8); cursor:pointer; }
+    .recent-face { width:44px; height:44px; display:block; position:relative; text-align:left; }
+    .recent-face > span { position:absolute; left:0; top:0; border-radius:22.5%; }
+    .recent-name { font-size:10px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+    /* Backup reminder */
+    #backup-nudge { align-items:center; gap:8px; margin:4px 0 10px; padding:10px 12px; border-radius:14px; background:rgba(255,159,10,0.14); border:1px solid rgba(255,159,10,0.4); font-size:12px; color:#FFD60A; }
+    #backup-nudge span { flex:1; }
+    #backup-nudge button { padding:6px 10px; border-radius:9px; background:rgba(255,255,255,0.14); color:#fff; font-weight:700; font-size:11px; cursor:pointer; }
+    #backup-nudge button[data-a="go"] { background:#0A84FF; }
+
+    /* Update dot */
+    .has-update { position:relative; }
+    .has-update::before { content:''; position:absolute; top:-1px; right:-1px; width:10px; height:10px; border-radius:9999px; background:#FF453A; border:2px solid #090a10; }
+
     /* Tile style editor swatches */
     .swatch-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
     .swatch {
@@ -256,8 +284,13 @@
       </div>
     </div>
 
+    <div id="backup-nudge" style="display:none;"></div>
+    <div id="recents" style="display:none;"></div>
+
     <div id="app-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(76px, 1fr)); gap:24px 16px; padding:16px 0; justify-items:center;"></div>
   </main>
+
+  <div id="dock" class="empty"></div>
 
   <footer style="position:relative; z-index:20; padding:4px 24px; display:flex; justify-content:center; font-size:11px; color:rgba(255,255,255,0.4);">
     <span id="footer-hint">Tap an app to launch full-screen</span>
@@ -301,6 +334,12 @@
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
+        <button type="button" id="btn-github-install" class="import-card-btn">
+          <div style="width:36px; height:36px; border-radius:10px; background:rgba(48,209,88,0.2); display:flex; align-items:center; justify-content:center; color:#30D158; flex-shrink:0;"><svg style="width:18px; height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></div>
+
+          <div><div style="font-size:0.85rem; font-weight:600;">From GitHub or link</div><div style="font-size:0.7rem; color:rgba(255,255,255,0.5);">Public repo, folder or .zip link</div></div>
+        </button>
+
         <button type="button" class="import-card-btn" data-picker="folder-picker">
           <div style="width:36px; height:36px; border-radius:10px; background:rgba(56,189,248,0.2); display:flex; align-items:center; justify-content:center; color:#38bdf8; flex-shrink:0;">
             <svg style="width:18px; height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -433,6 +472,7 @@
         <button type="button" id="btn-style-reset" class="style-btn">Reset</button>
       </div>
       <button type="button" id="btn-style-update" class="style-btn" style="background:rgba(255,159,10,0.25);">Update App Files</button>
+      <button type="button" id="btn-style-dock" class="style-btn">Pin to Dock</button>
       <button type="button" id="btn-style-shortcut" class="style-btn" style="background:rgba(52,199,89,0.25);">Add to Home Screen</button>
       <div style="display:flex; gap:8px;">
         <button type="button" id="btn-style-all" class="style-btn">Apply to All</button>
@@ -520,6 +560,11 @@
             <line x1="12" y1="3" x2="12" y2="15"></line>
           </svg>
           <span>Restore Backup (.zip / .json)</span>
+        </button>
+
+        <button type="button" id="btn-storage" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.1); color:white; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
+          <svg style="width:16px; height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9v9z"></path><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"></path></svg>
+          <span>Storage (what takes up space)</span>
         </button>
 
         <button type="button" id="btn-open-trash" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(255,159,10,0.15); border:1px solid rgba(255,159,10,0.4); color:#FF9F0A; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
