@@ -56,10 +56,10 @@ function detach(key) {
   if (p && !list.length) { detach('f:' + p); delete layout.folders[p]; }
 }
 
-// Drop one tile onto another: into a folder, or make a new folder from two apps.
-// A folder dropped onto anything works the same way, which gives folders inside folders.
+// Drop an app onto something: into a folder, or make a new folder from two apps.
+// Folders are only ever rearranged: they never merge with a folder or swallow an app.
 export function combine(dragKey, targetKey) {
-  if (dragKey === targetKey) return;
+  if (dragKey === targetKey || folderOf(dragKey)) return;
   const target = folderOf(targetKey);
   if (target) {
     detach(dragKey);

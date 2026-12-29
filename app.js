@@ -1422,7 +1422,7 @@ function renderFolderOverlay(byKey) {
         <button type="button" id="folder-edit"></button>
       </div>
       <div id="folder-panel"><div id="folder-grid"></div></div>
-      <div id="folder-hint">Drag outside the box to move out · drop on another icon to make a folder</div>`;
+      <div id="folder-hint">Drag outside the box to move out · hold an app on another to make a folder</div>`;
     document.body.appendChild(overlay);
     overlay.onclick = (e) => { if (e.target === overlay && Date.now() >= suppressClickUntil) closeFolder(); };
     overlay.querySelector('#folder-back').onclick = closeFolder;
@@ -1444,10 +1444,11 @@ function renderFolderOverlay(byKey) {
 // =========================================================================
 // PRESS, HOLD AND DRAG (rearrange, make folders)
 // =========================================================================
-const LONG_PRESS_MS = 420;       // normal mode
-const EDIT_PRESS_MS = 220;       // while icons are jiggling
-const REORDER_DWELL_MS = 220;
-const SCROLL_CANCEL_PX = 8;
+const LONG_PRESS_MS = 320;       // normal mode
+const EDIT_PRESS_MS = 140;       // while icons are jiggling
+const REORDER_DWELL_MS = 160;    // pause before the other icons make room
+const COMBINE_DWELL_MS = 450;    // hold on the middle of an icon to make a folder
+const SCROLL_CANCEL_PX = 10;
 const MOUSE_DRAG_PX = 5;
 let press = null;
 let drag = null;
@@ -1479,7 +1480,7 @@ function beginDrag() {
   ghost.style.cssText = `position:fixed; margin:0; width:${rect.width}px; height:${rect.height}px; left:${rect.left}px; top:${rect.top}px;`;
   document.body.appendChild(ghost);
   tile.classList.add('is-placeholder');
-  drag = { tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, target: null, outside: false, side: '', dwell: null, scrollTimer: setInterval(autoScrollTick, 16) };
+  drag = { tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, target: null, outside: false, hover: '', dwell: null, slot: null, scrollTimer: setInterval(autoScrollTick, 16) };
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
 }
 
@@ -1490,13 +1491,51 @@ function setTarget(target) {
   drag.target = target;
 }
 
-function cancelDwell() {
+const within = (x, y, r, pad = 0) => x >= r.left + pad && x <= r.right - pad && y >= r.top + pad && y <= r.bottom - pad;
+const distance = (x, y, r) => Math.hypot(x - (r.left + r.right) / 2, y - (r.top + r.bottom) / 2);
+
+// Run `then` once the finger has rested on the same thing for `ms`.
+function dwell(name, ms, then) {
+  // Icons only make room once the finger pauses, so travelling across them moves nothing
+  const travelling = name.startsWith('move') && Math.hypot(press.x - drag.restX, press.y - drag.restY) > 6;
+  if (drag.hover === name && !travelling) return;
   clearTimeout(drag.dwell);
-  drag.dwell = null;
-  drag.side = '';
+  drag.hover = name;
+  drag.restX = press.x;
+  drag.restY = press.y;
+  drag.dwell = then ? setTimeout(then, ms) : null;
 }
 
-const within = (x, y, r, pad = 0) => x >= r.left + pad && x <= r.right - pad && y >= r.top + pad && y <= r.bottom - pad;
+// The dragged icon takes the place of `over`; the others slide along.
+function takeSlot(over) {
+  const tile = drag.tile;
+  if (!over.isConnected || over === tile) return;
+  const all = Array.from(tile.parentElement.children).filter(t => t.dataset.key);
+  const first = new Map(all.map(t => [t, t.getBoundingClientRect()]));
+  if (all.indexOf(tile) < all.indexOf(over)) over.after(tile); else over.before(tile);
+  all.forEach(t => {
+    if (t === tile || !t.animate) return;
+    const was = first.get(t), now = t.getBoundingClientRect();
+    if (Math.abs(was.left - now.left) < 1 && Math.abs(was.top - now.top) < 1) return;
+    t.animate([{ transform: `translate(${was.left - now.left}px, ${was.top - now.top}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+  });
+}
+
+// The icon under the finger, or the closest one when the finger is in a gap or past the last icon.
+function slotUnder(x, y) {
+  const tiles = Array.from(drag.tile.parentElement.children).filter(t => t.dataset.key);
+  const own = drag.tile.getBoundingClientRect();
+  if (within(x, y, own)) return null;
+  const hit = tiles.find(t => t !== drag.tile && within(x, y, t.getBoundingClientRect()));
+  if (hit) return hit;
+  let best = null, bestD = distance(x, y, own);
+  for (const t of tiles) {
+    if (t === drag.tile) continue;
+    const d = distance(x, y, t.getBoundingClientRect());
+    if (d < bestD) { best = t; bestD = d; }
+  }
+  return best;
+}
 
 function updateDrag() {
   if (!drag || !press) return;
@@ -1508,24 +1547,26 @@ function updateDrag() {
   drag.outside = !!panel && !within(press.x, press.y, panel.getBoundingClientRect());
   panel?.classList.toggle('drop-out', drag.outside);
 
-  const over = drag.outside ? null : Array.from(tile.parentElement.children)
-    .find(t => t !== tile && t.dataset.key && within(press.x, press.y, t.getBoundingClientRect()));
-  if (!over) { setTarget(null); cancelDwell(); return; }
+  const over = drag.outside ? null : slotUnder(press.x, press.y);
+  drag.slot = over;
+  if (!over) { setTarget(null); dwell('', 0); return; }
 
-  // Middle of the icon: drop onto it. Edges: move it aside after a short pause.
-  const face = over.querySelector('.tile-face').getBoundingClientRect();
-  if (within(press.x, press.y, face, 9)) { cancelDwell(); setTarget(over); return; }
+  // Folders only move. Apps can also be held on the middle of an icon to make or fill a folder.
+  const isFolder = !!folders.folderOf(tile.dataset.key);
+  if (!isFolder && within(press.x, press.y, over.querySelector('.tile-face').getBoundingClientRect(), 14)) {
+    if (drag.target !== over) {
+      setTarget(null);
+      dwell('mid ' + over.dataset.key, COMBINE_DWELL_MS, () => { if (drag && over.isConnected) setTarget(over); });
+    }
+    return;
+  }
   setTarget(null);
-  const r = over.getBoundingClientRect();
-  const before = press.x < r.left + r.width / 2;
-  const side = over.dataset.key + before;
-  if (drag.side === side) return;
-  cancelDwell();
-  drag.side = side;
-  drag.dwell = setTimeout(() => {
-    if (!drag || !over.isConnected) return;
-    if (before) over.before(drag.tile); else over.after(drag.tile);
-  }, REORDER_DWELL_MS);
+  dwell('move ' + over.dataset.key, REORDER_DWELL_MS, () => {
+    if (!drag) return;
+    takeSlot(over);
+    drag.hover = '';
+    drag.slot = null;
+  });
 }
 
 function autoScrollTick() {
@@ -1543,10 +1584,12 @@ function finishPress(e) {
   press = null;
   if (p && p.timer) clearTimeout(p.timer);
   if (!drag) return;
-  const { tile, ghost, scrollTimer, dwell, target, outside } = drag;
+  const { tile, ghost, scrollTimer, dwell: timer, target, outside, slot } = drag;
+  // Released before the icons had time to make room: move there anyway
+  if (slot && !target && !outside && p && p.moved && e && e.type === 'pointerup') takeSlot(slot);
   drag = null;
   clearInterval(scrollTimer);
-  clearTimeout(dwell);
+  clearTimeout(timer);
   ghost.remove();
   tile.classList.remove('is-placeholder');
   target?.classList.remove('is-target');
@@ -1583,6 +1626,10 @@ function initDragListeners() {
   document.addEventListener('pointercancel', (e) => { if (press && e.pointerId === press.pointerId) finishPress(e); });
   window.addEventListener('blur', () => finishPress({ type: 'blur' }));
   document.addEventListener('touchmove', (e) => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+  // In case iOS drops the pointer event: never leave an icon floating once all fingers are up
+  const lifted = (e) => { if (!e.touches.length) setTimeout(() => { if (drag) finishPress({ type: e.type === 'touchend' ? 'pointerup' : 'pointercancel' }); }, 0); };
+  document.addEventListener('touchend', lifted);
+  document.addEventListener('touchcancel', lifted);
 }
 
 // =========================================================================
@@ -2205,7 +2252,7 @@ function bindUIEvents() {
       editBtn.innerText = isEditMode ? 'Done' : 'Edit';
       editBtn.style.background = isEditMode ? '#0A84FF' : 'rgba(255,255,255,0.1)';
       const hint = byId('footer-hint');
-      if (hint) hint.innerText = isEditMode ? 'Drag one icon onto another to make a folder · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
+      if (hint) hint.innerText = isEditMode ? 'Drag to reorder · Hold one app on another to make a folder · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
       renderLauncher();
     };
   }
