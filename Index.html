@@ -118,6 +118,18 @@
     .drag-ghost { position: fixed; z-index: 100000; pointer-events: none; opacity: 0.95; transform: scale(1.14); filter: drop-shadow(0 14px 22px rgba(0,0,0,0.6)); }
     .drag-ghost .jiggle { animation: none; }
 
+    /* Folders */
+    .folder-face { width:68px; height:68px; border-radius:22.5%; background:rgba(255,255,255,0.16); border:1px solid rgba(255,255,255,0.28); display:grid; grid-template-columns:repeat(3, 17px); grid-auto-rows:17px; gap:3px; place-content:start center; padding-top:5px; pointer-events:none; }
+    .app-tile.is-target .tile-face { transform:scale(1.22); outline:3px solid rgba(255,255,255,0.75); outline-offset:3px; border-radius:22.5%; transition:transform 0.15s ease; }
+    #folder-overlay { position:fixed; inset:0; z-index:40; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:max(env(safe-area-inset-top), 24px) 20px max(env(safe-area-inset-bottom), 24px); background:rgba(5,6,12,0.7); backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px); }
+    #folder-head { display:flex; gap:10px; align-items:center; width:100%; max-width:420px; }
+    #folder-head button { padding:8px 14px; border-radius:9999px; border:1px solid rgba(255,255,255,0.2); background:rgba(255,255,255,0.1); color:#fff; font-weight:600; font-size:13px; }
+    #folder-name { flex:1; min-width:0; text-align:center; background:none; border:0; color:#fff; font-size:24px; font-weight:700; user-select:text; -webkit-user-select:text; }
+    #folder-panel { width:100%; max-width:420px; min-height:240px; max-height:62vh; overflow-y:auto; border-radius:34px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.18); padding:22px 12px; }
+    #folder-panel.drop-out { opacity:0.45; }
+    #folder-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(76px, 1fr)); gap:24px 10px; justify-items:center; }
+    #folder-hint { font-size:11px; color:rgba(255,255,255,0.5); text-align:center; }
+
     /* Tile style editor swatches */
     .swatch-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
     .swatch {

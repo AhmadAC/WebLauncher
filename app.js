@@ -2,6 +2,8 @@
 // MAIN CONTROLLER: COORDINATION, SVG/PNG ICON PICKER & UI BINDINGS
 // =========================================================================
 
+import * as folders from './modules/folders.js';
+
 let loggerMod = {};
 let dbMod = {};
 let zipMod = {};
@@ -809,8 +811,7 @@ function findApp(id) {
 }
 
 function findTileEl(id) {
-  const grid = document.getElementById('app-grid');
-  return grid ? Array.from(grid.children).find(el => el.dataset && el.dataset.appId === String(id)) : null;
+  return Array.from(document.querySelectorAll('#app-grid > [data-app-id], #folder-grid > [data-app-id]')).find(el => el.dataset.appId === String(id)) || null;
 }
 
 function refreshTileFace(app) {
@@ -872,7 +873,67 @@ function initSearch() {
 // =========================================================================
 // RENDERING APP TILES
 // =========================================================================
+function makeAppTile(app, draggable) {
+  const appIdStr = escapeHtml(String(app.id));
+  const tile = document.createElement('div');
+  tile.className = 'app-tile';
+  tile.dataset.appId = String(app.id);
+  tile.style.cssText = "display:flex; flex-direction:column; align-items:center; position:relative; cursor:pointer;";
+
+  tile.onclick = (e) => {
+    if (Date.now() < suppressClickUntil) return;
+    if (e.target.closest('.edit-action-btn')) return;
+    if (isEditMode) {
+      openStyleModal(app.id);
+      return;
+    }
+    safeLaunchApp(app);
+  };
+
+  const fileCount = app.files && typeof app.files === 'object' ? Object.keys(app.files).length : 1;
+  const isMultiFile = fileCount > 1;
+
+  tile.innerHTML = `
+    <div class="relative ${isEditMode ? 'jiggle' : ''}" style="position:relative;">
+      <button type="button" class="squircle app-press tile-face">${iconMarkup(app)}</button>
+      ${isMultiFile && !isEditMode ? `
+        <div style="position:absolute; bottom:-3px; right:-3px; background:rgba(15,23,42,0.95); border:1px solid rgba(255,255,255,0.25); border-radius:9999px; padding:1px 5px; font-size:9px; font-weight:700; color:#38bdf8;">${fileCount}f</div>
+      ` : ''}
+      ${isEditMode ? `
+        <button type="button" data-delete-id="${appIdStr}" class="edit-action-btn" title="Delete App" style="position:absolute; top:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#FF453A; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <svg style="width:12px; height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+        <button type="button" data-rename-id="${appIdStr}" class="edit-action-btn" title="Rename App" style="position:absolute; top:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#0A84FF; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+        </button>
+        <button type="button" data-export-id="${appIdStr}" class="edit-action-btn" title="Export (HTML, or ZIP for multi-file apps)" style="position:absolute; bottom:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#30D158; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        </button>
+        <button type="button" data-icon-id="${appIdStr}" class="edit-action-btn" title="Change Icon (SVG or PNG)" style="position:absolute; bottom:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#A855F7; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
+          <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
+        </button>
+      ` : ''}
+    </div>
+    <span style="margin-top:8px; font-size:12px; font-weight:600; color:rgba(255,255,255,0.9); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:80px; text-align:center; pointer-events:none;">${escapeHtml(app.name)}</span>
+  `;
+
+  const face = tile.querySelector('.tile-face');
+  if (face) face.style.cssText = tileFaceStyle(app);
+
+  tile.querySelectorAll('[data-delete-id]').forEach(b => b.onclick = (e) => removeApp(e, app.id));
+  tile.querySelectorAll('[data-rename-id]').forEach(b => b.onclick = (e) => promptRenameApp(e, app.id));
+  tile.querySelectorAll('[data-export-id]').forEach(b => b.onclick = (e) => exportSingleApp(e, app.id));
+  tile.querySelectorAll('[data-icon-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); openIconPickerForApp(app.id); });
+
+  if (draggable) {
+    tile.dataset.key = folders.appKey(app.id);
+    attachDrag(tile);
+  }
+  return tile;
+}
+
 export function renderLauncher() {
+  if (drag) { renderPending = true; return; }
   const grid = document.getElementById('app-grid');
   const emptyState = document.getElementById('empty-state');
   const noResults = document.getElementById('no-results');
@@ -898,62 +959,11 @@ export function renderLauncher() {
     if (noResultsQuery && showNoResults) noResultsQuery.textContent = `Nothing matches "${query}"`;
   }
 
-  visible.forEach((app) => {
-    if (!app) return;
-    const appIdStr = escapeHtml(String(app.id));
-    const tile = document.createElement('div');
-    tile.className = 'app-tile';
-    tile.dataset.appId = String(app.id);
-    tile.style.cssText = "display:flex; flex-direction:column; align-items:center; position:relative; cursor:pointer;";
-
-    tile.onclick = (e) => {
-      if (Date.now() < suppressClickUntil) return;
-      if (e.target.closest('.edit-action-btn')) return;
-      if (isEditMode) {
-        openStyleModal(app.id);
-        return;
-      }
-      safeLaunchApp(app);
-    };
-
-    const fileCount = app.files && typeof app.files === 'object' ? Object.keys(app.files).length : 1;
-    const isMultiFile = fileCount > 1;
-
-    tile.innerHTML = `
-      <div class="relative ${isEditMode ? 'jiggle' : ''}" style="position:relative;">
-        <button type="button" class="squircle app-press tile-face">${iconMarkup(app)}</button>
-        ${isMultiFile && !isEditMode ? `
-          <div style="position:absolute; bottom:-3px; right:-3px; background:rgba(15,23,42,0.95); border:1px solid rgba(255,255,255,0.25); border-radius:9999px; padding:1px 5px; font-size:9px; font-weight:700; color:#38bdf8;">${fileCount}f</div>
-        ` : ''}
-        ${isEditMode ? `
-          <button type="button" data-delete-id="${appIdStr}" class="edit-action-btn" title="Delete App" style="position:absolute; top:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#FF453A; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
-            <svg style="width:12px; height:12px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
-          <button type="button" data-rename-id="${appIdStr}" class="edit-action-btn" title="Rename App" style="position:absolute; top:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#0A84FF; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
-            <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-          </button>
-          <button type="button" data-export-id="${appIdStr}" class="edit-action-btn" title="Export (HTML, or ZIP for multi-file apps)" style="position:absolute; bottom:-6px; right:-6px; width:22px; height:22px; border-radius:9999px; background:#30D158; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
-            <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-          </button>
-          <button type="button" data-icon-id="${appIdStr}" class="edit-action-btn" title="Change Icon (SVG or PNG)" style="position:absolute; bottom:-6px; left:-6px; width:22px; height:22px; border-radius:9999px; background:#A855F7; color:white; display:flex; align-items:center; justify-content:center; border:2px solid #090a10; z-index:30; cursor:pointer;">
-            <svg style="width:11px; height:11px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
-          </button>
-        ` : ''}
-      </div>
-      <span style="margin-top:8px; font-size:12px; font-weight:600; color:rgba(255,255,255,0.9); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:80px; text-align:center; pointer-events:none;">${escapeHtml(app.name)}</span>
-    `;
-
-    const face = tile.querySelector('.tile-face');
-    if (face) face.style.cssText = tileFaceStyle(app);
-
-    tile.querySelectorAll('[data-delete-id]').forEach(b => b.onclick = (e) => removeApp(e, app.id));
-    tile.querySelectorAll('[data-rename-id]').forEach(b => b.onclick = (e) => promptRenameApp(e, app.id));
-    tile.querySelectorAll('[data-export-id]').forEach(b => b.onclick = (e) => exportSingleApp(e, app.id));
-    tile.querySelectorAll('[data-icon-id]').forEach(b => b.onclick = (e) => { e.stopPropagation(); openIconPickerForApp(app.id); });
-
-    if (isEditMode) attachDrag(tile);
-    grid.appendChild(tile);
-  });
+  folders.sync(apps);
+  const byKey = new Map(apps.map(x => [folders.appKey(x.id), x]));
+  if (query) visible.forEach(app => grid.appendChild(makeAppTile(app, false)));
+  else fillGrid(grid, null, byKey);
+  renderFolderOverlay(byKey);
 
   if (!isEditMode && !query && apps.length > 0) {
     const addTile = document.createElement('div');
@@ -1348,57 +1358,145 @@ function initStyleModal() {
 }
 
 // =========================================================================
-// DRAG TO REARRANGE
+// FOLDERS
 // =========================================================================
-const LONG_PRESS_MS = 260;
+let openPath = []; // folder ids, outermost first
+
+function fillGrid(grid, fid, byKey) {
+  folders.visible(fid, byKey).forEach(key => {
+    const folder = folders.folderOf(key);
+    grid.appendChild(folder ? makeFolderTile(key, folder, byKey) : makeAppTile(byKey.get(key), true));
+  });
+}
+
+// A small picture of what is inside: apps as tiny icons, sub-folders as tiny grids.
+function miniMarkup(key, byKey) {
+  const cell = 'width:17px; height:17px; overflow:hidden; border-radius:4px;';
+  if (folders.folderOf(key)) {
+    return `<div style="${cell} background:rgba(255,255,255,0.3); display:grid; grid-template-columns:5px 5px; gap:2px; place-content:center;">${'<i style="width:5px; height:5px; border-radius:1px; background:#fff;"></i>'.repeat(4)}</div>`;
+  }
+  const app = byKey.get(key);
+  return `<div style="${cell}"><div style="${tileFaceStyle(app)} transform:scale(0.25); transform-origin:0 0; box-shadow:none;">${iconMarkup(app)}</div></div>`;
+}
+
+function makeFolderTile(key, folder, byKey) {
+  const fid = key.slice(2);
+  const tile = document.createElement('div');
+  tile.className = 'app-tile';
+  tile.dataset.key = key;
+  tile.style.cssText = 'display:flex; flex-direction:column; align-items:center; position:relative; cursor:pointer;';
+  tile.onclick = () => {
+    if (Date.now() < suppressClickUntil) return;
+    openPath.push(fid);
+    renderLauncher();
+  };
+  const inside = folders.visible(fid, byKey).slice(0, 9).map(k => miniMarkup(k, byKey)).join('');
+  tile.innerHTML = `
+    <div class="${isEditMode ? 'jiggle' : ''}">
+      <div class="tile-face folder-face">${inside}</div>
+    </div>
+    <span style="margin-top:8px; font-size:12px; font-weight:600; color:rgba(255,255,255,0.9); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:80px; text-align:center; pointer-events:none;">${escapeHtml(folder.name)}</span>`;
+  attachDrag(tile);
+  return tile;
+}
+
+function closeFolder() {
+  openPath.pop();
+  renderLauncher();
+}
+
+function renderFolderOverlay(byKey) {
+  let overlay = document.getElementById('folder-overlay');
+  // Leave folders that are gone or now empty, or when searching
+  if (searchQuery.trim()) openPath = [];
+  const live = new Set(byKey.keys());
+  while (openPath.length && !folders.countApps('f:' + openPath[openPath.length - 1], live)) openPath.pop();
+  if (!openPath.length) { if (overlay) overlay.remove(); return; }
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'folder-overlay';
+    overlay.innerHTML = `
+      <div id="folder-head">
+        <button type="button" id="folder-back"></button>
+        <input id="folder-name" maxlength="40" aria-label="Folder name" autocomplete="off">
+        <button type="button" id="folder-edit"></button>
+      </div>
+      <div id="folder-panel"><div id="folder-grid"></div></div>
+      <div id="folder-hint">Drag outside the box to move out · drop on another icon to make a folder</div>`;
+    document.body.appendChild(overlay);
+    overlay.onclick = (e) => { if (e.target === overlay && Date.now() >= suppressClickUntil) closeFolder(); };
+    overlay.querySelector('#folder-back').onclick = closeFolder;
+    overlay.querySelector('#folder-edit').onclick = () => document.getElementById('edit-toggle-btn')?.click();
+    overlay.querySelector('#folder-name').onchange = (e) => {
+      folders.rename(openPath[openPath.length - 1], e.target.value);
+      renderLauncher();
+    };
+  }
+  const fid = openPath[openPath.length - 1];
+  overlay.querySelector('#folder-back').textContent = openPath.length > 1 ? 'Back' : 'Close';
+  overlay.querySelector('#folder-edit').textContent = isEditMode ? 'Done' : 'Edit';
+  overlay.querySelector('#folder-name').value = folders.folderOf('f:' + fid).name;
+  const grid = overlay.querySelector('#folder-grid');
+  grid.innerHTML = '';
+  fillGrid(grid, fid, byKey);
+}
+
+// =========================================================================
+// PRESS, HOLD AND DRAG (rearrange, make folders)
+// =========================================================================
+const LONG_PRESS_MS = 420;       // normal mode
+const EDIT_PRESS_MS = 220;       // while icons are jiggling
+const REORDER_DWELL_MS = 220;
 const SCROLL_CANCEL_PX = 8;
 const MOUSE_DRAG_PX = 5;
 let press = null;
 let drag = null;
-
-function layoutRect(el) {
-  const main = getScrollerEl();
-  const mr = main.getBoundingClientRect();
-  const left = mr.left + el.offsetLeft - main.scrollLeft;
-  const top = mr.top + el.offsetTop - main.scrollTop;
-  return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
-}
-
-function gridTiles() {
-  const grid = document.getElementById('app-grid');
-  return grid ? Array.from(grid.children).filter(el => el.classList.contains('app-tile')) : [];
-}
+let renderPending = false;
 
 function attachDrag(tile) {
   tile.addEventListener('contextmenu', (e) => e.preventDefault());
+  tile.addEventListener('dragstart', (e) => e.preventDefault());
   tile.addEventListener('pointerdown', (e) => {
-    if (!isEditMode || drag || press) return;
+    if (drag || press) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (e.target.closest('.edit-action-btn')) return;
     try { if (e.target.hasPointerCapture?.(e.pointerId)) e.target.releasePointerCapture(e.pointerId); } catch (_) {}
-    press = { tile, pointerId: e.pointerId, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, timer: null };
-    if (e.pointerType !== 'mouse') press.timer = setTimeout(beginDrag, LONG_PRESS_MS);
+    press = { tile, pointerId: e.pointerId, pointerType: e.pointerType, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, timer: null, moved: false };
+    press.timer = setTimeout(beginDrag, isEditMode ? EDIT_PRESS_MS : LONG_PRESS_MS);
   });
 }
 
 function beginDrag() {
   if (!press || drag) return;
-  if (press.timer) { clearTimeout(press.timer); press.timer = null; }
-  if (searchQuery.trim()) { showToast('Clear the search to rearrange apps'); press = null; return; }
-
+  clearTimeout(press.timer);
   const tile = press.tile;
+  if (!tile.isConnected) { press = null; return; }
   const rect = tile.getBoundingClientRect();
   const ghost = tile.cloneNode(true);
   ghost.classList.add('drag-ghost');
   ghost.removeAttribute('data-app-id');
+  ghost.removeAttribute('data-key');
   ghost.style.cssText = `position:fixed; margin:0; width:${rect.width}px; height:${rect.height}px; left:${rect.left}px; top:${rect.top}px;`;
   document.body.appendChild(ghost);
   tile.classList.add('is-placeholder');
-
-  drag = { tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, scrollTimer: setInterval(autoScrollTick, 16) };
+  drag = { tile, ghost, offX: press.x - rect.left, offY: press.y - rect.top, target: null, outside: false, side: '', dwell: null, scrollTimer: setInterval(autoScrollTick, 16) };
   try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
-  updateDrag();
 }
+
+function setTarget(target) {
+  if (drag.target === target) return;
+  drag.target?.classList.remove('is-target');
+  target?.classList.add('is-target');
+  drag.target = target;
+}
+
+function cancelDwell() {
+  clearTimeout(drag.dwell);
+  drag.dwell = null;
+  drag.side = '';
+}
+
+const within = (x, y, r, pad = 0) => x >= r.left + pad && x <= r.right - pad && y >= r.top + pad && y <= r.bottom - pad;
 
 function updateDrag() {
   if (!drag || !press) return;
@@ -1406,80 +1504,84 @@ function updateDrag() {
   ghost.style.left = (press.x - drag.offX) + 'px';
   ghost.style.top = (press.y - drag.offY) + 'px';
 
-  const tiles = gridTiles();
-  const target = tiles.find(t => {
-    if (t === tile) return false;
-    const r = layoutRect(t);
-    return press.x >= r.left && press.x <= r.right && press.y >= r.top && press.y <= r.bottom;
-  });
-  if (!target) return;
+  const panel = tile.closest('#folder-panel');
+  drag.outside = !!panel && !within(press.x, press.y, panel.getBoundingClientRect());
+  panel?.classList.toggle('drop-out', drag.outside);
 
-  const first = new Map(tiles.map(t => [t, t.getBoundingClientRect()]));
-  if (tiles.indexOf(tile) < tiles.indexOf(target)) target.after(tile); else target.before(tile);
+  const over = drag.outside ? null : Array.from(tile.parentElement.children)
+    .find(t => t !== tile && t.dataset.key && within(press.x, press.y, t.getBoundingClientRect()));
+  if (!over) { setTarget(null); cancelDwell(); return; }
 
-  tiles.forEach(t => {
-    if (t === tile || !t.animate) return;
-    const f = first.get(t), l = layoutRect(t);
-    const dx = f.left - l.left, dy = f.top - l.top;
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
-    t.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 170, easing: 'ease-out' });
-  });
+  // Middle of the icon: drop onto it. Edges: move it aside after a short pause.
+  const face = over.querySelector('.tile-face').getBoundingClientRect();
+  if (within(press.x, press.y, face, 9)) { cancelDwell(); setTarget(over); return; }
+  setTarget(null);
+  const r = over.getBoundingClientRect();
+  const before = press.x < r.left + r.width / 2;
+  const side = over.dataset.key + before;
+  if (drag.side === side) return;
+  cancelDwell();
+  drag.side = side;
+  drag.dwell = setTimeout(() => {
+    if (!drag || !over.isConnected) return;
+    if (before) over.before(drag.tile); else over.after(drag.tile);
+  }, REORDER_DWELL_MS);
 }
 
 function autoScrollTick() {
-  if (!drag || !press) return;
-  const main = getScrollerEl();
-  if (!main) return;
-  const r = main.getBoundingClientRect(), zone = 56;
+  if (!drag || !press || drag.outside) return;
+  const scroller = drag.tile.closest('#folder-panel') || getScrollerEl();
+  const r = scroller.getBoundingClientRect(), zone = 56;
   let dy = 0;
   if (press.y < r.top + zone) dy = -Math.min(14, Math.ceil((r.top + zone - press.y) / 5));
   else if (press.y > r.bottom - zone) dy = Math.min(14, Math.ceil((press.y - (r.bottom - zone)) / 5));
-  if (dy) { main.scrollTop += dy; updateDrag(); }
+  if (dy) { const was = scroller.scrollTop; scroller.scrollTop += dy; if (scroller.scrollTop !== was) updateDrag(); }
 }
 
-function finishPress() {
+function finishPress(e) {
   const p = press;
   press = null;
   if (p && p.timer) clearTimeout(p.timer);
   if (!drag) return;
-  const { tile, ghost, scrollTimer } = drag;
+  const { tile, ghost, scrollTimer, dwell, target, outside } = drag;
   drag = null;
   clearInterval(scrollTimer);
+  clearTimeout(dwell);
   ghost.remove();
   tile.classList.remove('is-placeholder');
+  target?.classList.remove('is-target');
   suppressClickUntil = Date.now() + 350;
-  commitOrderFromDOM();
-}
 
-async function commitOrderFromDOM() {
-  const byId = new Map(apps.map(a => [String(a.id), a]));
-  const reordered = gridTiles().map(t => byId.get(t.dataset.appId)).filter(Boolean);
-  if (reordered.length !== apps.length) { renderLauncher(); return; }
-  const changed = [];
-  reordered.forEach((app, i) => { if (app.order !== i) { app.order = i; changed.push(app); } });
-  apps = reordered;
-  if (changed.length === 0) return;
-  try {
-    await dbSaveApps(changed);
-    recordLog('APP_REORDERED', `Home screen order saved (${changed.length} moved)`);
-  } catch (err) {
-    recordLog('ORDER_ERR', `Could not save app order: ${err}`);
-    showToast('Could not save new order');
+  const fid = tile.closest('#folder-grid') ? openPath[openPath.length - 1] : null;
+  const cancelled = e && e.type !== 'pointerup';
+  if (!cancelled && p && !p.moved) {
+    // Held and released without moving: start jiggling, like iOS
+    if (!isEditMode) document.getElementById('edit-toggle-btn')?.click();
+  } else if (!cancelled) {
+    if (outside && fid) { folders.moveOut(tile.dataset.key, fid); openPath.pop(); }
+    else if (target) folders.combine(tile.dataset.key, target.dataset.key);
+    else folders.reorder(fid, Array.from(tile.parentElement.children).map(t => t.dataset.key).filter(Boolean));
   }
+  renderPending = false;
+  renderLauncher();
 }
 
 function initDragListeners() {
   document.addEventListener('pointermove', (e) => {
     if (!press || e.pointerId !== press.pointerId) return;
     press.x = e.clientX; press.y = e.clientY;
-    if (drag) { updateDrag(); return; }
     const moved = Math.hypot(press.x - press.startX, press.y - press.startY);
-    if (press.pointerType === 'mouse') { if (moved > MOUSE_DRAG_PX) beginDrag(); }
+    if (drag) {
+      if (moved > SCROLL_CANCEL_PX) press.moved = true;
+      if (press.moved) updateDrag();
+      return;
+    }
+    if (press.pointerType === 'mouse') { if (moved > MOUSE_DRAG_PX) { press.moved = true; beginDrag(); updateDrag(); } }
     else if (moved > SCROLL_CANCEL_PX) { clearTimeout(press.timer); press = null; }
   });
-  document.addEventListener('pointerup', (e) => { if (press && e.pointerId === press.pointerId) finishPress(); });
-  document.addEventListener('pointercancel', (e) => { if (press && e.pointerId === press.pointerId) finishPress(); });
-  window.addEventListener('blur', finishPress);
+  document.addEventListener('pointerup', (e) => { if (press && e.pointerId === press.pointerId) finishPress(e); });
+  document.addEventListener('pointercancel', (e) => { if (press && e.pointerId === press.pointerId) finishPress(e); });
+  window.addEventListener('blur', () => finishPress({ type: 'blur' }));
   document.addEventListener('touchmove', (e) => { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
 }
 
@@ -1921,7 +2023,7 @@ async function exportAllApps() {
     source: "WebLauncher",
     exportedAt: new Date().toISOString(),
     totalApps: apps.length,
-    preferences: { defaultTileStyle: getDefaultTileStyle() },
+    preferences: { defaultTileStyle: getDefaultTileStyle(), folders: folders.exportLayout() },
     appData
   };
   const day = new Date().toISOString().split('T')[0];
@@ -2060,6 +2162,7 @@ async function handleBackupSelected(event) {
   }
 
   if (prefs && typeof prefs === 'object' && 'defaultTileStyle' in prefs) setDefaultTileStyle(prefs.defaultTileStyle);
+  if (prefs && prefs.folders) folders.importLayout(prefs.folders);
 
   let dataMsg = '';
   if (restoreData) {
@@ -2102,7 +2205,7 @@ function bindUIEvents() {
       editBtn.innerText = isEditMode ? 'Done' : 'Edit';
       editBtn.style.background = isEditMode ? '#0A84FF' : 'rgba(255,255,255,0.1)';
       const hint = byId('footer-hint');
-      if (hint) hint.innerText = isEditMode ? 'Touch & hold a tile to move it · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
+      if (hint) hint.innerText = isEditMode ? 'Drag one icon onto another to make a folder · Tap a tile for color, icon & file updates' : 'Tap an app to launch full-screen';
       renderLauncher();
     };
   }

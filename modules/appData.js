@@ -14,7 +14,7 @@
 
 // Launcher-internal storage that must never be exported/overwritten.
 const SKIP_DATABASES = new Set(['LauncherDB']);
-const SKIP_LOCAL_KEYS = new Set(['weblauncher_debug_log_v2']);
+const SKIP_LOCAL_KEYS = new Set(['weblauncher_debug_log_v2', 'weblauncher_folders_v1']);
 
 // ---------- tagged JSON encoding for structured-clone values ----------
 function bytesToB64(bytes) {
