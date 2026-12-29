@@ -2,6 +2,7 @@
 // build-<number> and stores that number in version.json, so the app can tell whether a newer one exists.
 // An app cannot replace itself on iOS: Update copies the IPA link and opens LiveContainer, which installs it.
 const REPO = 'AhmadAC/WebLauncher';
+const ver = (build) => `1.0.${build}`; // same as the version the build workflow gives the app
 const LIVECONTAINER = 'livecontainer://livecontainer-launch?bundle-name=ui';
 
 function make(tag, text, style, parent) {
@@ -53,8 +54,8 @@ function showRun(run, release, parent) {
   make('div', `Latest iOS workflow: #${run.run_number} · ${state}`, NOTE + 'font-weight:700; color:' + colour, parent);
   make('div', `${run.display_title}\n${run.head_sha.slice(0, 7)} · ${when(run.created_at)}`, NOTE, parent);
   if (release && run.run_number > release.build) {
-    make('div', done ? `This newer run has no download. Build ${release.build} below is the last good one and does not include it.`
-      : `Wait for it to finish, then check again. Build ${release.build} below does not include it yet.`, NOTE + 'color:' + colour, parent);
+    make('div', done ? `This newer run has no download. Version ${ver(release.build)} below is the last good one and does not include it.`
+      : `Wait for it to finish, then check again. Version ${ver(release.build)} below does not include it yet.`, NOTE + 'color:' + colour, parent);
   }
 }
 
@@ -67,7 +68,7 @@ async function showChanges(mine, release, parent) {
   const commits = data ? data.commits.slice().reverse() : null;
   if (!data) data = await github(`commits/${release.sha}`);
   const files = data.files || [];
-  make('div', commits ? `Changes since your build ${mine.build}` : `Last change in build ${release.build}`, NOTE + 'font-weight:700; color:white', parent);
+  make('div', commits ? `Changes since your version ${ver(mine.build)}` : `Last change in version ${ver(release.build)}`, NOTE + 'font-weight:700; color:white', parent);
   make('div', (commits ? commits.map(c => c.commit.message) : [data.commit.message]).slice(0, 10).map(m => '• ' + title(m)).join('\n'), NOTE, parent);
   make('div', `${files.length} file${files.length === 1 ? '' : 's'} changed`, NOTE, parent);
   const list = make('div', '', NOTE + 'max-height:150px; overflow-y:auto; overflow-wrap:anywhere; font-family:ui-monospace,monospace; font-size:0.66rem;', parent);
@@ -95,11 +96,11 @@ function setup() {
       const details = make('div', '', 'display:flex; flex-direction:column; gap:6px;', panel);
       const listing = showChanges(mine, latest, details).catch(e => { make('div', 'Could not list the changes: ' + e.message, NOTE, details); });
       if (mine.build >= latest.build) {
-        make('div', `You're up to date (build ${mine.build}).`, NOTE, panel);
+        make('div', `You're up to date (version ${ver(mine.build)}).`, NOTE, panel);
         await listing;
         return;
       }
-      make('div', `Build ${latest.build} is available${mine.build ? ` (you have ${mine.build})` : ''} · ${(latest.size / 1048576).toFixed(0)} MB`, NOTE, panel);
+      make('div', `Version ${ver(latest.build)} is available${mine.build ? ` (you have ${ver(mine.build)})` : ''} · ${(latest.size / 1048576).toFixed(0)} MB`, NOTE, panel);
       await listing;
       const update = make('button', 'Update', BUTTON, panel);
       update.type = 'button';

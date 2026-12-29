@@ -63,6 +63,10 @@ jobs:
           # Add iOS platform files
           npx cap add ios
 
+          # Version shown by LiveContainer and iOS: 1.0.<build number>, matching "Check for Updates"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.${{ github.run_number }}" ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" ios/App/App/Info.plist
+
           # Inject mandatory iOS Bluetooth, Camera, Local Wi-Fi Network, and ATS Entitlements
           if [ -f ios/App/App/Info.plist ]; then
             /usr/libexec/PlistBuddy -c "Add :NSBluetoothAlwaysUsageDescription string 'WebLauncher connects to and controls ESP32 and BLE peripherals.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSBluetoothAlwaysUsageDescription 'WebLauncher connects to and controls ESP32 and BLE peripherals.'" ios/App/App/Info.plist
