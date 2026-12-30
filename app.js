@@ -5,6 +5,7 @@
 import * as folders from './modules/folders.js';
 import * as home from './modules/home.js';
 import * as multiView from './modules/multiView.js';
+import { tint, openColorSheet } from './modules/folderColor.js';
 import { installFromLink } from './modules/githubInstall.js';
 import { openStorage } from './modules/storage.js';
 
@@ -1421,7 +1422,7 @@ function miniMarkup(key, byKey, size) {
   const cell = `width:${size}px; height:${size}px; overflow:hidden; border-radius:${Math.round(size / 4)}px;`;
   if (folders.folderOf(key)) {
     const dot = Math.round(size * 0.3);
-    return `<div style="${cell} background:rgba(255,255,255,0.3); display:grid; grid-template-columns:${dot}px ${dot}px; gap:2px; place-content:center;">${`<i style="width:${dot}px; height:${dot}px; border-radius:1px; background:#fff;"></i>`.repeat(4)}</div>`;
+    return `<div data-folder-color="${key.slice(2)}" style="${cell} background:rgba(255,255,255,0.3); display:grid; grid-template-columns:${dot}px ${dot}px; gap:2px; place-content:center;">${`<i style="width:${dot}px; height:${dot}px; border-radius:1px; background:#fff;"></i>`.repeat(4)}</div>`;
   }
   const app = byKey.get(key);
   return `<div style="${cell}"><div style="${tileFaceStyle(app)} transform:scale(${size / 68}); transform-origin:0 0; box-shadow:none;">${iconMarkup(app, true)}</div></div>`;
@@ -1446,8 +1447,25 @@ function makeFolderTile(key, folder, byKey) {
       <div class="tile-face folder-face${big ? ' few' : ''}">${inside}</div>
     </div>
     <span style="margin-top:8px; font-size:12px; font-weight:600; color:rgba(255,255,255,0.9); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:80px; text-align:center; pointer-events:none;">${escapeHtml(folder.name)}</span>`;
+  tile.querySelector('.folder-face').dataset.folderColor = fid;
+  tile.querySelectorAll('[data-folder-color]').forEach(n => tint(n, folders.colorOf(n.dataset.folderColor)));
   attachDrag(tile);
   return tile;
+}
+
+// Re-tint what is on screen without redrawing, so dragging the wheel stays smooth.
+function paintFolderColors() {
+  document.querySelectorAll('[data-folder-color]').forEach(n => tint(n, folders.colorOf(n.dataset.folderColor)));
+  tint(document.getElementById('folder-panel'), folders.colorOf(openPath[openPath.length - 1]));
+}
+
+function editFolderColor() {
+  const fid = openPath[openPath.length - 1];
+  openColorSheet({
+    color: folders.colorOf(fid),
+    onChange: (c) => { folders.setColor(fid, c); paintFolderColors(); },
+    onAll: (c) => { folders.setColor(null, c); paintFolderColors(); showToast(c ? 'Color applied to all folders' : 'All folders back to plain glass'); }
+  });
 }
 
 function closeFolder() {
@@ -1472,10 +1490,12 @@ function renderFolderOverlay(byKey) {
         <button type="button" id="folder-edit"></button>
       </div>
       <div id="folder-panel"><div id="folder-grid"></div></div>
+      <button type="button" id="folder-color"><i></i>Folder color</button>
       <div id="folder-hint">Drag outside the box to move out · hold an app on another to make a folder</div>`;
     document.body.appendChild(overlay);
     overlay.onclick = (e) => { if (e.target === overlay && Date.now() >= suppressClickUntil) closeFolder(); };
     overlay.querySelector('#folder-back').onclick = closeFolder;
+    overlay.querySelector('#folder-color').onclick = editFolderColor;
     overlay.querySelector('#folder-edit').onclick = () => document.getElementById('edit-toggle-btn')?.click();
     overlay.querySelector('#folder-name').onchange = (e) => {
       folders.rename(openPath[openPath.length - 1], e.target.value);
@@ -1489,6 +1509,7 @@ function renderFolderOverlay(byKey) {
   const grid = overlay.querySelector('#folder-grid');
   grid.innerHTML = '';
   fillGrid(grid, fid, byKey);
+  tint(overlay.querySelector('#folder-panel'), folders.colorOf(fid));
 }
 
 // =========================================================================

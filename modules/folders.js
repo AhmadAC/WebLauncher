@@ -121,6 +121,16 @@ export function unpin(key, beforeKey) {
   save();
 }
 
+export const colorOf = (fid) => layout.folders[fid]?.color || null;
+// fid = null colors every folder
+export function setColor(fid, color) {
+  for (const f of fid ? [layout.folders[fid]] : Object.values(layout.folders)) {
+    if (!f) continue;
+    if (color) f.color = { ...color }; else delete f.color;
+  }
+  save();
+}
+
 export function rename(fid, name) {
   if (layout.folders[fid] && name.trim()) { layout.folders[fid].name = name.trim().slice(0, 40); save(); }
 }
@@ -137,7 +147,7 @@ export function importLayout(other) {
   Object.values(folders).forEach(f => f.items.forEach(k => used.add(k)));
   for (const [id, f] of Object.entries(mine.folders)) {
     if (folders[id]) continue;
-    folders[id] = { name: f.name, items: f.items.filter(k => !used.has(k)) };
+    folders[id] = { ...f, items: f.items.filter(k => !used.has(k)) };
   }
   const nested = new Set(Object.values(folders).flatMap(f => f.items));
   const extra = [...mine.root, ...mine.dock].filter(k => !used.has(k));
