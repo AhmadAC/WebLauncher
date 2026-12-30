@@ -13,6 +13,40 @@ let activeLaunchPromise = null;
 
 const LAUNCH_DEDUP_WINDOW_MS = 1500;
 
+// Apps shown side by side (multiView.js): their own frames, each with its own temporary file URLs.
+const paneFrames = new Map();   // iframe -> { app, urls }
+
+// The app running in the window a message came from (the full-screen frame or a pane).
+function frameFor(source) {
+  const main = document.getElementById('runtime-iframe');
+  if (main && source === main.contentWindow) return { app: currentRunningApp };
+  for (const [frame, entry] of paneFrames) if (source === frame.contentWindow) return entry;
+  return null;
+}
+
+export async function loadIntoFrame(app, iframe, showToast) {
+  if (!app || (!app.code && !app.files)) throw new Error('App files are empty');
+  const entry = { app, urls: [] };
+  paneFrames.set(iframe, entry);
+  recordLog('APP_LAUNCH', `Launching in a pane: ${app.name} (ID: ${app.id})`);
+  if (app.files && Object.keys(app.files).length > 1) {
+    try { if (repairMissingImports(app) > 0) await saveAppToDB(app); } catch (e) { recordLog('IMPORT_REPAIR_ERR', String(e)); }
+    if (needsRealServer(app) && await tryLaunchViaNativeServer(app, iframe, showToast)) return;
+    if (await tryLaunchViaVirtualServer(app, iframe)) return;
+  }
+  if (paneFrames.get(iframe) !== entry) return;   // closed while loading
+  assembleBundledApp(app, iframe, entry.urls);
+}
+
+export function releaseFrame(iframe) {
+  const entry = paneFrames.get(iframe);
+  if (!entry) return;
+  paneFrames.delete(iframe);
+  iframe.removeAttribute('srcdoc');
+  iframe.src = 'about:blank';
+  entry.urls.forEach(url => URL.revokeObjectURL(url));
+}
+
 export function getCurrentRunningApp() {
   return currentRunningApp;
 }
@@ -202,8 +236,7 @@ async function tryLaunchViaNativeServer(app, iframe, showToast) {
 window.addEventListener('message', (ev) => {
   const d = ev.data;
   if (!d || !d.__weblauncher) return;
-  const f = document.getElementById('runtime-iframe');
-  if (f && ev.source === f.contentWindow) recordLog(String(d.level || 'APP'), String(d.msg || ''));
+  if (frameFor(ev.source)) recordLog(String(d.level || 'APP'), String(d.msg || ''));
 });
 
 
@@ -228,10 +261,10 @@ export function deliverLaunchParams(params) {
 window.addEventListener('message', async (ev) => {
   const d = ev.data;
   if (!d || !d.__wlshortcut) return;
-  const f = document.getElementById('runtime-iframe');
-  if (!f || ev.source !== f.contentWindow) return;
+  const from = frameFor(ev.source);
+  if (!from) return;
   const reply = (m) => { try { ev.source.postMessage(Object.assign({ __wlshortcutr: 1, id: d.id, op: d.op }, m), '*'); } catch (e) { /* ignore */ } };
-  const app = currentRunningApp;
+  const app = from.app;
   try {
     if (d.op === 'get-launch') {
       const p = pendingLaunch;
@@ -319,8 +352,7 @@ async function githubAuth(d) {
 window.addEventListener('message', async (ev) => {
   const d = ev.data;
   if (!d || !d.__wlcap) return;
-  const f = document.getElementById('runtime-iframe');
-  if (!f || ev.source !== f.contentWindow) return;
+  if (!frameFor(ev.source)) return;
   const reply = (m) => { try { ev.source.postMessage(Object.assign({ __wlcapr: 1, id: d.id }, m), '*'); } catch (e) {} };
   try {
     if (d.op === 'ping') {
@@ -544,7 +576,7 @@ export async function assembleAndLoadApp(app, showToast, options = {}) {
 }
 
 // Fallback: single file apps, or when service workers are unavailable (file://, iOS WebView)
-function assembleBundledApp(app, iframe) {
+function assembleBundledApp(app, iframe, urls = activeBlobUrls) {
 
   const bridgeScript = `
     <script id="native-runtime-bridge">
@@ -619,7 +651,7 @@ function assembleBundledApp(app, iframe) {
     }
 
     const bUrl = URL.createObjectURL(blob);
-    activeBlobUrls.push(bUrl);
+    urls.push(bUrl);
 
     const cleanPath = relPath.replace(/^\.\//, '').replace(/^\//, '');
     blobMap[cleanPath] = bUrl;

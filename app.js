@@ -4,6 +4,7 @@
 
 import * as folders from './modules/folders.js';
 import * as home from './modules/home.js';
+import * as multiView from './modules/multiView.js';
 import { installFromLink } from './modules/githubInstall.js';
 import { openStorage } from './modules/storage.js';
 
@@ -547,6 +548,7 @@ function safeCollapseFloatingMenu() {
 }
 
 function safeLaunchApp(app) {
+  multiView.close();
   if (app && app.id != null) {
     home.noteLaunch(app.id);
     renderRecents();
@@ -2379,6 +2381,15 @@ function bindUIEvents() {
       toast: showToast
     }).catch((err) => { recordLog('STORAGE_ERR', String(err?.stack || err)); showToast('Could not open Storage.'); });
   };
+  multiView.init({
+    getApps: () => apps,
+    currentApp: () => runtimeMod.getCurrentRunningApp?.() || null,
+    exitSingle: () => { safeCollapseFloatingMenu(); closeModal('backup-modal'); if (document.getElementById('runtime-modal')?.style.display === 'flex') document.getElementById('btn-runtime-exit')?.click(); },
+    load: (app, frame) => runtimeMod.loadIntoFrame(app, frame, showToast),
+    release: (frame) => runtimeMod.releaseFrame?.(frame),
+    toast: showToast,
+    log: recordLog
+  });
   if (byId('btn-github-install')) byId('btn-github-install').onclick = installFromGithub;
   if (byId('btn-style-dock')) byId('btn-style-dock').onclick = toggleDockPin;
   if (byId('btn-restore-backup')) byId('btn-restore-backup').onclick = () => triggerPicker('backup-picker');

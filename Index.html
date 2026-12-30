@@ -158,6 +158,53 @@
     .has-update { position:relative; }
     .has-update::before { content:''; position:absolute; top:-1px; right:-1px; width:10px; height:10px; border-radius:9999px; background:#FF453A; border:2px solid #090a10; }
 
+    /* Multi-app view */
+    #toggle-multiview { display:flex; align-items:center; gap:10px; width:100%; padding:10px 14px; border-radius:14px; background:rgba(255,255,255,0.08); color:#fff; text-align:left; cursor:pointer; }
+    #toggle-multiview span { flex:1; display:flex; flex-direction:column; font-size:0.78rem; }
+    #toggle-multiview small { font-size:0.66rem; color:rgba(255,255,255,0.55); }
+    #toggle-multiview i { width:44px; height:26px; border-radius:13px; background:rgba(255,255,255,0.22); position:relative; flex-shrink:0; }
+    #toggle-multiview i::after { content:''; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:10px; background:#fff; transition:left 0.15s; }
+    #toggle-multiview[aria-checked="true"] i { background:#30D158; }
+    #toggle-multiview[aria-checked="true"] i::after { left:21px; }
+    .mv-picker { position:fixed; inset:0; z-index:10002; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.75); backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); }
+    .mv-box { width:100%; max-width:360px; max-height:82vh; border-radius:24px; padding:18px; display:flex; flex-direction:column; gap:10px; }
+    .mv-box h2 { font-size:1rem; }
+    .mv-seg { display:flex; gap:6px; }
+    .mv-list { overflow-y:auto; min-height:0; display:flex; flex-direction:column; gap:6px; }
+    .mv-item { display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:12px; background:rgba(255,255,255,0.07); color:#fff; font-size:0.8rem; font-weight:600; text-align:left; flex-shrink:0; }
+    .mv-item.on { background:rgba(10,132,255,0.35); }
+    .mv-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .mv-num { color:#7cc0ff; font-weight:800; }
+    .mv-open, .mv-cancel { flex:none; }
+    .mv-open { background:#0A84FF; }
+    .mv-open:disabled { opacity:0.45; }
+    #multi-view { position:fixed; inset:0; z-index:9998; display:flex; flex-direction:column; background:#000; }
+    .mv-safe { height:max(env(safe-area-inset-top, 54px), 54px); flex-shrink:0; }
+    html.is-android .mv-safe { height:10px; }
+    .mv-bar { display:flex; align-items:center; gap:6px; padding:4px 8px; flex-shrink:0; }
+    .mv-bar button, .mv-head button { color:#fff; background:rgba(255,255,255,0.14); border-radius:8px; font-size:11px; font-weight:700; cursor:pointer; }
+    .mv-bar button { padding:6px 10px; white-space:nowrap; }
+    #mv-close { background:rgba(255,69,58,0.35); }
+    .mv-tabs { flex:1; min-width:0; display:flex; gap:4px; overflow-x:auto; }
+    .mv-tabs button { display:none; }
+    .mv-tabs button.active { background:#0A84FF; }
+    #multi-view[data-layout="tabs"] .mv-tabs button { display:block; }
+    .mv-panes { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; padding-bottom:env(safe-area-inset-bottom, 0px); }
+    .mv-pane { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; }
+    .mv-head { display:flex; align-items:center; gap:6px; padding:3px 8px; background:#14161f; font-size:11px; color:rgba(255,255,255,0.7); flex-shrink:0; }
+    .mv-head span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .mv-head button { padding:4px 8px; display:flex; }
+    .mv-pane iframe { flex:1; min-height:0; width:100%; border:0; background:#000; }
+    .mv-divider { flex:0 0 14px; background:#000; position:relative; cursor:row-resize; touch-action:none; }
+    .mv-divider::after { content:''; position:absolute; left:50%; top:50%; width:44px; height:5px; transform:translate(-50%,-50%); border-radius:3px; background:rgba(255,255,255,0.5); }
+    #multi-view[data-layout="cols"] .mv-panes { flex-direction:row; }
+    #multi-view[data-layout="cols"] .mv-divider { cursor:col-resize; }
+    #multi-view[data-layout="cols"] .mv-divider::after { width:5px; height:44px; }
+    #multi-view[data-layout="tabs"] .mv-divider { display:none; }
+    #multi-view[data-layout="tabs"] .mv-pane { position:absolute; inset:0; visibility:hidden; }
+    #multi-view[data-layout="tabs"] .mv-pane.shown { visibility:visible; }
+    #multi-view.resizing iframe { pointer-events:none; }
+
     /* Tile style editor swatches */
     .swatch-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
     .swatch {
@@ -206,7 +253,7 @@
         </svg>
       </button>
 
-      <button type="button" id="btn-open-backup" style="width:36px; height:36px; border-radius:9999px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.1); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Backup & Diagnostics">
+      <button type="button" id="btn-open-backup" style="width:36px; height:36px; border-radius:9999px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.1); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Settings & Backup">
         <svg style="width:16px; height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="21 8 21 21 3 21 3 8"></polyline>
           <rect x="1" y="3" width="22" height="5"></rect>
@@ -229,7 +276,8 @@
 
   <!-- Search Bar -->
   <div id="search-wrap" style="position:relative; z-index:20; width:100%; max-width:588px; margin:0 auto; padding:2px 24px 8px 24px;">
-    <div style="position:relative;">
+    <div style="display:flex; gap:8px;">
+    <div style="position:relative; flex:1; min-width:0;">
       <svg style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:16px; height:16px; color:rgba(255,255,255,0.45); pointer-events:none;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="11" cy="11" r="7"></circle>
         <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
@@ -243,6 +291,8 @@
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
       </button>
+    </div>
+    <button type="button" id="btn-multiview" title="Open apps together" aria-label="Open apps together" style="display:none; width:38px; height:38px; flex-shrink:0; border-radius:12px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); color:white; align-items:center; justify-content:center; cursor:pointer;"><svg style="width:18px; height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"></rect><line x1="3" y1="12" x2="21" y2="12"></line></svg></button>
     </div>
   </div>
 
@@ -523,7 +573,7 @@
             <rect x="1" y="3" width="22" height="5"></rect>
             <line x1="10" y1="12" x2="14" y2="12"></line>
           </svg>
-          <h2 style="font-size:1rem; font-weight:700; color:white;">Backup &amp; Diagnostics</h2>
+          <h2 style="font-size:1rem; font-weight:700; color:white;">Settings &amp; Backup</h2>
         </div>
         <button type="button" class="btn-close-modal" data-target="backup-modal" style="background:rgba(255,255,255,0.1); border-radius:9999px; width:28px; height:28px; display:flex; align-items:center; justify-content:center; color:rgba(255,255,255,0.7); cursor:pointer;">
           <svg style="width:16px; height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -534,6 +584,11 @@
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
+        <button type="button" id="toggle-multiview" role="switch" aria-checked="false">
+          <span><b>Multi-app view</b><small>Split screen or tabs, up to 4 apps</small></span>
+          <i></i>
+        </button>
+
         <button type="button" id="btn-save-crash-log" style="width:100%; padding:12px 16px; border-radius:14px; background:rgba(56,189,248,0.15); border:1px solid rgba(56,189,248,0.4); color:#38bdf8; font-weight:600; font-size:0.75rem; display:flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;">
           <svg style="width:16px; height:16px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -652,6 +707,7 @@
 
         <button type="button" id="btn-runtime-theme" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Day / Night mode" aria-label="Day / Night mode"></button>
         <button type="button" id="btn-runtime-keyboard" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Show keyboard" aria-label="Show keyboard"></button>
+        <button type="button" id="btn-runtime-split" style="display:none; width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:white; align-items:center; justify-content:center; cursor:pointer;" title="Open another app alongside" aria-label="Open another app alongside"><svg style="width:18px; height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"></rect><line x1="3" y1="12" x2="21" y2="12"></line></svg></button>
         <button type="button" id="btn-runtime-collapse" style="width:34px; height:34px; border-radius:10px; background:rgba(255,255,255,0.15); color:rgba(255,255,255,0.8); display:flex; align-items:center; justify-content:center; cursor:pointer;" title="Collapse">
           <svg style="width:14px; height:14px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
