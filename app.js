@@ -978,7 +978,7 @@ export function renderLauncher() {
   renderRecents();
   home.renderBackupNudge(appsLoaded && apps.length > 0 && !query, () => openModal('backup-modal'));
 
-  if (!isEditMode && !query && apps.length > 0) {
+  if (!query && apps.length > 0) {
     const addTile = document.createElement('div');
     addTile.style.cssText = "display:flex; flex-direction:column; align-items:center; cursor:pointer;";
     addTile.onclick = () => openImportModal();
@@ -1010,7 +1010,7 @@ function renderRecents() {
   const row = document.getElementById('recents');
   if (!row) return;
   const list = home.recentIds().map(findApp).filter(Boolean).slice(0, 4);
-  const show = list.length > 0 && apps.length > 4 && !searchQuery.trim() && !isEditMode;
+  const show = list.length > 0 && apps.length > 4 && !searchQuery.trim();
   row.style.display = show ? 'block' : 'none';
   if (!show) return;
   row.innerHTML = '<div class="style-section-label">Recently used</div><div class="recents-row"></div>';
@@ -1019,7 +1019,7 @@ function renderRecents() {
     b.type = 'button';
     b.className = 'recent app-press';
     b.innerHTML = `<span class="recent-face"><span style="${tileFaceStyle(app)} transform:scale(0.647); transform-origin:0 0;">${iconMarkup(app)}</span></span><span class="recent-name">${escapeHtml(app.name)}</span>`;
-    b.onclick = () => safeLaunchApp(app);
+    b.onclick = () => (isEditMode ? openStyleModal(app.id) : safeLaunchApp(app));
     row.lastChild.appendChild(b);
   });
 }
@@ -2379,7 +2379,7 @@ function bindUIEvents() {
       editBtn.innerText = isEditMode ? 'Done' : 'Edit';
       editBtn.style.background = isEditMode ? '#0A84FF' : 'rgba(255,255,255,0.1)';
       const hint = byId('footer-hint');
-      if (hint) hint.innerText = isEditMode ? 'Drag to reorder · Hold on another app for a folder · Drag to the bottom to dock · Tap to edit' : 'Tap an app to launch full-screen';
+      if (hint) hint.innerText = isEditMode ? 'Drag to move · Tap an app to edit' : 'Tap an app to launch full-screen';
       renderLauncher();
     };
   }
