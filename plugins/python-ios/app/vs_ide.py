@@ -1273,7 +1273,8 @@ def _body(h, limit=80_000_000):
 def status():
     a = _active
     return {'ok': True, 'python': sys.version.split()[0], 'platform': sys.platform, 'workspace': str(WS),
-            'workspace_hint': 'Files app > On My iPhone > WebLauncher > Python',
+            'workspace_hint': ('Android/data/com.ahmadac.weblauncher/files > VideoSaver' if os.environ.get('VS_PLATFORM') == 'android'
+                           else 'Files app > On My iPhone > WebLauncher > Python'),
             'packages': len(SITE.versions()), 'active': a.id if a and a.status == 'running' else None,
             'machine': platform.machine(), 'api': 1}
 

@@ -18,9 +18,13 @@ HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get('VS_DATA') or (HERE.parent / 'data'))
 DOWNLOADS = Path(os.environ.get('VS_DOWNLOADS') or (DATA.parent / 'VideoSaver'))
 PORT = int(os.environ.get('VS_PORT') or 8765)
+ANDROID = os.environ.get('VS_PLATFORM') == 'android'      # same engine, started by plugins/android
+QJS = os.environ.get('VS_QJS', '')                         # JavaScript runtime shipped in the Android app
 LOGFILE = DATA / 'engine.log'
 ALLOWED_ORIGINS = {'http://127.0.0.1:47615', 'http://localhost:47615', 'capacitor://localhost', 'ionic://localhost',
                    f'http://127.0.0.1:{PORT}', f'http://localhost:{PORT}'}
+if ANDROID:
+    ALLOWED_ORIGINS.add('http://localhost')                # where the Android launcher serves apps from
 
 DATA.mkdir(parents=True, exist_ok=True)
 DOWNLOADS.mkdir(parents=True, exist_ok=True)
@@ -176,6 +180,9 @@ def sanitize_proxy(p):
 
 
 def native_merge(video, audio, out):
+    if ANDROID:
+        from java import jclass
+        return jclass('com.ahmadac.weblauncher.PythonHostPlugin').mergeAV(video, audio, out)
     addr = getattr(builtins, 'VS_MERGE_ADDR', 0)
     if not addr:
         return -1
@@ -184,7 +191,7 @@ def native_merge(video, audio, out):
 
 
 def can_merge():
-    return bool(getattr(builtins, 'VS_MERGE_ADDR', 0))
+    return ANDROID or bool(getattr(builtins, 'VS_MERGE_ADDR', 0))
 
 
 def base_opts(o, url, logger=None):
@@ -193,6 +200,8 @@ def base_opts(o, url, logger=None):
             'remote_components': ['ejs:github']}
     if logger:
         opts['logger'] = logger
+    if QJS:
+        opts['js_runtimes'] = {'quickjs': {'path': QJS}}
     px = sanitize_proxy(o.get('proxy') if o.get('proxy') is not None else cfg.get('proxy'))
     if px:
         opts['proxy'] = px
@@ -462,13 +471,15 @@ def status_payload():
         free = shutil.disk_usage(DOWNLOADS).free
     except Exception:
         free = None
-    return {'tools': {'yt-dlp': pkg_row('yt-dlp', 'yt-dlp'), 'yt-dlp-ejs': pkg_row('yt-dlp-ejs', 'YouTube challenge scripts'),
-                      'yt-dlp-apple-webkit-jsi': pkg_row('yt-dlp-apple-webkit-jsi', 'YouTube challenge solver (WebKit)')},
+    tools = {'yt-dlp': pkg_row('yt-dlp', 'yt-dlp'), 'yt-dlp-ejs': pkg_row('yt-dlp-ejs', 'YouTube challenge scripts')}
+    if not ANDROID:
+        tools['yt-dlp-apple-webkit-jsi'] = pkg_row('yt-dlp-apple-webkit-jsi', 'YouTube challenge solver (WebKit)')
+    return {'tools': tools,
             'busy': TOOL['busy'], 'msg': TOOL['msg'], 'log': list(TOOL['log'])[-15:],
             'config': {'auto_update': cfg['auto_update'], 'update_hours': cfg['update_hours'], 'proxy': cfg['proxy'], 'cookies_browser': ''},
             'has_cookies': COOKIES_FILE.is_file() and COOKIES_FILE.stat().st_size > 0,
-            'download_dir': 'Files app > On My iPhone > WebLauncher > VideoSaver', 'free': free,
-            'platform': 'iPhone (on-device engine)', 'engine': engine, 'caps': {'ios': True, 'ffmpeg': False, 'merge': can_merge()},
+            'download_dir': 'inside WebLauncher (Move saves to Download/VideoSaver)' if ANDROID else 'Files app > On My iPhone > WebLauncher > VideoSaver', 'free': free,
+            'platform': ('Android' if ANDROID else 'iPhone') + ' (on-device engine)', 'engine': engine, 'caps': {'ios': True, 'android': ANDROID, 'ffmpeg': False, 'merge': can_merge()},
             'python': sys.version.split()[0],
             'running': sum(1 for j in JOBS.values() if j['status'] in ('queued', 'running'))}
 
@@ -533,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({'error': f'Python IDE module failed to load: {e}'}, 500)
             return vs_ide.handle(self, method, path)
         if path == '/api/ping':
-            return self.send_json({'ok': True, 'app': 'video-saver', 'authed': True, 'noauth': True, 'engine': 'ios', 'ready': engine['ok'], 'ide': True})
+            return self.send_json({'ok': True, 'app': 'video-saver', 'authed': True, 'noauth': True, 'engine': 'android' if ANDROID else 'ios', 'ready': engine['ok'], 'ide': True})
         if method == 'GET' and path == '/api/status':
             return self.send_json(status_payload())
         if method == 'GET' and path == '/api/log':
@@ -692,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     sys.stdout = sys.stderr = _Tee()
     log('Video Saver engine starting, Python', sys.version.split()[0], 'data in', DATA)
-    SITE.seed_from(str(HERE / 'seed'))              # packages shipped inside the app
+    SITE.seed_from(os.environ.get('VS_SEED') or str(HERE / 'seed'))              # packages shipped inside the app
     refresh_paths()
     try:                                                       # Python IDE app (workspace, run, pip)
         import vs_ide

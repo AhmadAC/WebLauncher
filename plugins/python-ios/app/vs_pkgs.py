@@ -7,6 +7,8 @@ and keeps them current. Uses only the standard library, so it runs on the iPhone
 import io, json, os, re, shutil, ssl, sys, urllib.request, zipfile
 
 PACKAGES = ['yt-dlp', 'yt-dlp-ejs', 'yt-dlp-apple-webkit-jsi', 'certifi']   # yt-dlp-ejs is pinned by yt-dlp
+if os.environ.get('VS_PLATFORM') == 'android':
+    PACKAGES.remove('yt-dlp-apple-webkit-jsi')      # Apple only; Android uses the bundled QuickJS
 UA = 'VideoSaver/1.0 (+WebLauncher)'
 
 

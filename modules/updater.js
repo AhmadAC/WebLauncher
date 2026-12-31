@@ -1,7 +1,8 @@
-// "Check for Updates" (iPhone app only). The build workflow publishes every IPA as a GitHub release tagged
-// build-<number> and stores that number in version.json, so the app can tell whether a newer one exists.
-// An app cannot replace itself on iOS: Update copies the IPA link and opens LiveContainer, which installs it.
+// "Check for Updates". Each build workflow publishes its app as a GitHub release (iPhone: build-<number>,
+// Android: android-<number>) and stores that number in version.json, so the app can tell when a newer one exists.
+// iPhone: Update copies the IPA link and opens LiveContainer. Android: Update downloads the APK to install.
 const REPO = 'AhmadAC/WebLauncher';
+const android = () => window.Capacitor?.getPlatform?.() === 'android';
 const ver = (build) => `1.0.${build}`; // same as the version the build workflow gives the app
 const LIVECONTAINER = 'livecontainer://livecontainer-launch?bundle-name=ui';
 
@@ -33,6 +34,15 @@ async function github(path, missing) {
 }
 
 async function latestRelease() {
+  if (android()) {
+    const list = await github('releases?per_page=30');
+    for (const rel of list) {
+      const n = Number((/^android-(\d+)$/.exec(rel.tag_name) || [])[1]);
+      const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name));
+      if (n && apk) return { build: n, sha: (String(rel.body || '').match(/[0-9a-f]{40}/) || [''])[0], url: apk.browser_download_url, size: apk.size };
+    }
+    throw new Error('No Android build has been published yet. (The ANDROID_KEYSTORE_B64 secret must be set.)');
+  }
   const rel = await github('releases/latest', 'No published build was found. Wait for the GitHub build to finish. (The repository must be public.)');
   const ipa = (rel.assets || []).find(a => /\.ipa$/i.test(a.name));
   const build = Number(String(rel.tag_name).replace(/^build-/, ''));
@@ -41,17 +51,17 @@ async function latestRelease() {
   return { build, sha, url: ipa.browser_download_url, size: ipa.size };
 }
 
-const latestRun = async () => (await github('actions/workflows/build-ipa.yml/runs?per_page=1')).workflow_runs?.[0];
+const latestRun = async () => (await github(`actions/workflows/${android() ? 'build-apk' : 'build-ipa'}.yml/runs?per_page=1`)).workflow_runs?.[0];
 const title = (message) => String(message || '').split('\n')[0];
 const when = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-// The newest run of the iOS build workflow, whether or not it has finished.
+// The newest run of this platform's build workflow, whether or not it has finished.
 function showRun(run, release, parent) {
   if (!run) return;
   const done = run.status === 'completed';
   const state = !done ? 'Still building' : run.conclusion === 'success' ? 'Succeeded' : 'Failed (' + run.conclusion + ')';
   const colour = !done ? '#FFD60A' : run.conclusion === 'success' ? '#30D158' : '#FF6961';
-  make('div', `Latest iOS workflow: #${run.run_number} · ${state}`, NOTE + 'font-weight:700; color:' + colour, parent);
+  make('div', `Latest ${android() ? 'Android' : 'iOS'} workflow: #${run.run_number} · ${state}`, NOTE + 'font-weight:700; color:' + colour, parent);
   make('div', `${run.display_title}\n${run.head_sha.slice(0, 7)} · ${when(run.created_at)}`, NOTE, parent);
   if (release && run.run_number > release.build) {
     make('div', done ? `This newer run has no download. Version ${ver(release.build)} below is the last good one and does not include it.`
@@ -98,7 +108,7 @@ async function badge(check) {
 function setup() {
   const cap = window.Capacitor;
   const anchor = document.getElementById('btn-export-all');
-  if (!anchor || !cap || !cap.getPlatform || cap.getPlatform() !== 'ios') return;
+  if (!anchor || !cap || !cap.getPlatform || !['ios', 'android'].includes(cap.getPlatform())) return;
 
   const check = make('button', 'Check for Updates', BUTTON);
   const panel = make('div', '', 'display:none; flex-direction:column; gap:8px;');
@@ -130,6 +140,11 @@ function setup() {
       const link = make('input', '', 'display:none; width:100%; padding:8px; border-radius:8px; background:#000; color:#fff; border:1px solid #444; font-size:0.7rem;', panel);
       link.readOnly = true; link.value = latest.url;
       update.onclick = async () => {
+        if (android()) {
+          steps.textContent = 'Your browser downloads the update. Open the download and tap Update.\nThe first time, allow installing from that browser. Your apps and data stay.';
+          setTimeout(() => { window.location.href = latest.url; }, 1500);
+          return;
+        }
         let copied = false;
         try { await navigator.clipboard.writeText(latest.url); copied = true; } catch (e) { /* shown below */ }
         link.style.display = 'block';

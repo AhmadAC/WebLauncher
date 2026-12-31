@@ -10,6 +10,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # lets the last step publish the APK as a release, which "Check for Updates" reads
+    permissions:
+      contents: write
 
     steps:
       # Step 1: Check out repository code
@@ -27,6 +30,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+
+      # Chaquopy (Python inside the APK) needs the same Python version on the build machine
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
       # Step 3: Prepare package.json and web assets (same web root as the iOS build)
       - name: Setup Web Directory & Dependencies
@@ -53,6 +62,9 @@ jobs:
 
           # Companion modules, service worker, assets and styles
           cp -r *.css *.js assets modules www/ 2>/dev/null || true
+
+          # The app compares this number with the newest Android release
+          echo "{\"build\": ${{ github.run_number }}, \"sha\": \"${{ github.sha }}\"}" > www/version.json
 
       # Step 4: Configure Capacitor + the Android project
       - name: Configure Capacitor Android Platform
@@ -139,12 +151,37 @@ jobs:
           print(s)
           PY
 
-      # Step 5: Build a debug-signed APK (installs directly, no keystore needed)
+      # Android only installs an update over the old app when both are signed with the same key.
+      # The key is kept in the repository secret ANDROID_KEYSTORE_B64.
+      - name: Version and signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          sed -i 's/versionCode .*/versionCode ${{ github.run_number }}/; s/versionName .*/versionName "1.0.${{ github.run_number }}"/' android/app/build.gradle
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > android/app/wl.keystore
+            {
+              echo "android { signingConfigs { debug {"
+              echo "  storeFile file('wl.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android'"
+              echo "} } }"
+            } >> android/app/build.gradle
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_B64 secret. The APK is built but not published for in-app updates."
+          fi
+
+      # Step 5: Build the APK, with the Python engine when possible
       - name: Build APK
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp -a android /tmp/android-plain
+          build_apk() { (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace); }
+          if bash plugins/android/wire-python.sh && build_apk; then
+            echo "PYTHON_OK=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::The build with the Python engine failed. Building without it (not published)."
+            rm -rf android && cp -a /tmp/android-plain android
+            build_apk
+          fi
 
       # Step 6: Collect the APK
       - name: Package APK
@@ -161,3 +198,17 @@ jobs:
           name: WebLauncher-APK
           path: build/APK/WebLauncher.apk
           retention-days: 14
+
+      # Step 8: Publish for "Check for Updates". Not marked "latest", which belongs to the iPhone builds.
+      - name: Publish release for in-app updates
+        if: env.SIGNED == '1' && env.PYTHON_OK == '1' && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/APK/WebLauncher.apk --clobber
+          else
+            gh release create "$TAG" build/APK/WebLauncher.apk \
+              --target "${{ github.sha }}" --title "Android ${{ github.run_number }}" --notes "Commit ${{ github.sha }}" --latest=false
+          fi
