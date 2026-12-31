@@ -26,7 +26,7 @@ mkdir -p $APP/src/main/jniLibs/arm64-v8a
 cp /tmp/qjs/build/qjs $APP/src/main/jniLibs/arm64-v8a/libqjs.so
 
 echo "== Gradle (Chaquopy)"
-cp plugins/android/PythonHostPlugin.java $PKG/
+cp plugins/android/PythonHostPlugin.java plugins/android/InstagramPlugin.java $PKG/
 sed -i "s/minSdkVersion = .*/minSdkVersion = 24/" android/variables.gradle
 sed -i "/classpath 'com.android.tools.build:gradle/a\\        classpath 'com.chaquo.python:gradle:17.0.0'" android/build.gradle
 grep -q chaquo android/build.gradle
@@ -48,5 +48,5 @@ chaquopy {
 GRADLE
 
 echo "== Registering the plugin"
-sed -i 's/super.onCreate(savedInstanceState);/registerPlugin(PythonHostPlugin.class);\n    super.onCreate(savedInstanceState);/' $PKG/MainActivity.java
+sed -i 's/super.onCreate(savedInstanceState);/registerPlugin(PythonHostPlugin.class);\n    registerPlugin(InstagramPlugin.class);\n    super.onCreate(savedInstanceState);/' $PKG/MainActivity.java
 grep -q PythonHostPlugin $PKG/MainActivity.java

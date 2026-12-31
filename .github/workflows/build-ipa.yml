@@ -346,6 +346,27 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('YTLoginPlugin')){c.packageClassList.push('YTLoginPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('YTLoginPlugin added to packageClassList')}"
 
+      # Instagram page for Video Saver (feed, Reels, sign-in, Save)
+      - name: Wire Instagram plugin
+        run: |
+          IG_SRC=$(find plugins -name InstagramPlugin.swift | head -1)
+          if [ -z "$IG_SRC" ]; then echo "::warning::InstagramPlugin.swift not found, skipping"; exit 0; fi
+          cp -f "$IG_SRC" ios/App/App/InstagramPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'InstagramPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('InstagramPlugin.swift')])
+          end
+          project.save
+          puts 'Wired InstagramPlugin.swift into App.xcodeproj'
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('InstagramPlugin')){c.packageClassList.push('InstagramPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('InstagramPlugin added to packageClassList')}"
+
       # Embedded Python + the Video Saver engine (yt-dlp on the iPhone). Rolls itself back if anything fails.
       - name: Wire embedded Python engine
         env:

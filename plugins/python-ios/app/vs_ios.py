@@ -72,6 +72,27 @@ class _Tee:
         pass
 
 
+# ------------------------------------------------------------------ cookies
+def cookie_lines(text):
+    for line in text.splitlines():
+        parts = line.split('\t')
+        if len(parts) == 7:
+            domain = parts[0]
+            if domain.startswith('#HttpOnly_'):
+                domain = domain[10:]
+            yield domain.lstrip('.').lower(), line
+
+
+def merge_cookies(old, new, drop=()):
+    """Replaces the cookies of every site found in `new` (or named in `drop`) and keeps the other sites."""
+    def site(domain):
+        return '.'.join(domain.split('.')[-2:])
+    gone = {site(d) for d, _ in cookie_lines(new)} | {site(str(d).lower()) for d in drop}
+    keep = [line for d, line in cookie_lines(old) if site(d) not in gone]
+    keep += [line for _, line in cookie_lines(new)]
+    return '# Netscape HTTP Cookie File\n' + ''.join(k + '\n' for k in keep) if keep else ''
+
+
 # ------------------------------------------------------------------ packages
 site_dirs = []
 engine = {'ok': False, 'error': 'not loaded yet', 'version': None}
@@ -600,7 +621,11 @@ class Handler(BaseHTTPRequestHandler):
             save_config()
             return self.send_json({'ok': True})
         if method == 'POST' and path == '/api/cookies':
-            text = str(self.body().get('text', ''))
+            b = self.body()
+            text = str(b.get('text', ''))
+            if b.get('merge') or b.get('drop'):      # one site signs in or out, the others stay
+                old = COOKIES_FILE.read_text('utf-8') if COOKIES_FILE.is_file() else ''
+                text = merge_cookies(old, text, b.get('drop') or ())
             if text.strip():
                 COOKIES_FILE.write_text(text, 'utf-8')
             elif COOKIES_FILE.exists():
