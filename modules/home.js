@@ -17,6 +17,11 @@ export function noteLaunch(id) {
   set(RECENTS_KEY, JSON.stringify([String(id), ...recentIds().filter(x => x !== String(id))].slice(0, 12)));
 }
 
+// no id = clear the whole list
+export function forgetRecent(id) {
+  set(RECENTS_KEY, JSON.stringify(id == null ? [] : recentIds().filter(x => x !== String(id))));
+}
+
 export function markBackup() { set(BACKUP_KEY, String(Date.now())); }
 
 // null when no reminder is due, otherwise the text to show.

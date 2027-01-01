@@ -143,6 +143,9 @@
     /* Recently used */
     #recents { padding-top:4px; }
     .recents-row { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; padding-bottom:8px; border-bottom:1px solid rgba(255,255,255,0.1); }
+    #recents.editing .recents-row { padding-top:8px; min-width:0; }
+    #recents.editing .app-tile { min-width:0; }
+    .recents-clear { float:right; background:none; color:#0A84FF; font:600 12px inherit; text-transform:none; letter-spacing:0; padding:0 4px; cursor:pointer; }
     .recent { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:0; background:none; color:rgba(255,255,255,0.8); cursor:pointer; }
     .recent-face { width:44px; height:44px; display:block; position:relative; text-align:left; }
     .recent-face > span { position:absolute; left:0; top:0; border-radius:22.5%; }

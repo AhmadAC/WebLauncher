@@ -1013,13 +1013,31 @@ function renderRecents() {
   const show = list.length > 0 && apps.length > 4 && !searchQuery.trim();
   row.style.display = show ? 'block' : 'none';
   if (!show) return;
+  row.classList.toggle('editing', isEditMode);
   row.innerHTML = '<div class="style-section-label">Recently used</div><div class="recents-row"></div>';
+  if (isEditMode) {
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'recents-clear';
+    clear.textContent = 'Clear';
+    clear.onclick = () => { home.forgetRecent(); renderRecents(); };
+    row.firstChild.appendChild(clear);
+  }
   list.forEach(app => {
+    if (isEditMode) {
+      // same buttons as on the home screen, except that the X only takes the app off this row
+      const tile = makeAppTile(app, false);
+      const x = tile.querySelector('[data-delete-id]');
+      x.title = 'Remove from Recently used';
+      x.onclick = (e) => { e.stopPropagation(); home.forgetRecent(app.id); renderRecents(); };
+      row.lastChild.appendChild(tile);
+      return;
+    }
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'recent app-press';
     b.innerHTML = `<span class="recent-face"><span style="${tileFaceStyle(app)} transform:scale(0.647); transform-origin:0 0;">${iconMarkup(app)}</span></span><span class="recent-name">${escapeHtml(app.name)}</span>`;
-    b.onclick = () => (isEditMode ? openStyleModal(app.id) : safeLaunchApp(app));
+    b.onclick = () => safeLaunchApp(app);
     row.lastChild.appendChild(b);
   });
 }
