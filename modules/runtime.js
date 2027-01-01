@@ -208,7 +208,7 @@ async function tryLaunchViaNativeServer(app, iframe, showToast) {
   try {
     const id = String(app.id).replace(/[^A-Za-z0-9_-]/g, '_');
     const { port } = await LS.start();
-    const version = String(app.timestamp || app.id) + ':' + Object.keys(app.files).length;
+    const version = String(app.timestamp || app.id) + ':' + Object.keys(app.files).length + ':' + (app.dataRev || 0);
     let have = {};
     try { have = await LS.getVersion({ id }); } catch (e) {}
     if (have.version !== version) {
@@ -349,6 +349,38 @@ async function githubAuth(d) {
   return typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
 }
 
+const APP_FILE_MAX = 12 * 1024 * 1024;   // base64 characters per file
+const APP_DATA_MAX = 200 * 1024 * 1024;  // all of mydata/ together
+const APP_FILE_TYPES = { png: 'image/png', jpg: 'image/jpeg', json: 'application/json' };
+let appFileQueue = Promise.resolve();
+
+// one write at a time, so two saves can't overwrite each other
+function saveAppFile(app, d) {
+  const run = appFileQueue.then(async () => {
+    const path = String(d.path || '');
+    const m = /^mydata\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,80}\.(png|jpg|json)$/.exec(path);
+    if (!m) throw new Error('bad path');
+    if (!app || !app.files) throw new Error('this app has no files (import it as a zip)');
+    const had = app.files[path];
+    if (d.b64 == null) {
+      if (!had) return { ok: true };
+      delete app.files[path];
+    } else {
+      const b64 = String(d.b64);
+      if (b64.length > APP_FILE_MAX) throw new Error('file too large');
+      let total = b64.length;
+      for (const [k, f] of Object.entries(app.files)) if (k !== path && k.startsWith('mydata/')) total += (f.content || '').length;
+      if (total > APP_DATA_MAX) throw new Error('app storage is full');
+      app.files[path] = { content: b64, isBinary: true, type: APP_FILE_TYPES[m[1]] };
+    }
+    app.dataRev = Date.now();
+    await saveAppToDB(app);
+    return { ok: true };
+  });
+  appFileQueue = run.catch(() => {});
+  return run;
+}
+
 window.addEventListener('message', async (ev) => {
   const d = ev.data;
   if (!d || !d.__wlcap) return;
@@ -359,8 +391,17 @@ window.addEventListener('message', async (ev) => {
       const has = {};
       for (const n of BRIDGE_PLUGINS) has[n] = !!bridgePlugin(n);
       has.Haptic = true;
+      has.AppFiles = true;
       has.HapticNative = !!bridgePlugin('Haptics');
       return reply({ ok: true, has });
+    }
+    // Keep a file inside the app itself (only under mydata/), so that exporting the app includes it.
+    if (d.op === 'appFile') return reply(await saveAppFile(frameFor(ev.source).app, d));
+    // Android WebView can't download from inside an app, so hand the file to the launcher's share sheet.
+    if (d.op === 'saveToDevice') {
+      const name = String(d.name || 'file').replace(/[^A-Za-z0-9._ -]/g, '_').slice(0, 80);
+      const result = window.__nativeSaveFile ? await window.__nativeSaveFile(d.blob, name, String(d.mime || '')) : null;
+      return reply({ ok: true, result: result || 'unsupported' });
     }
     if (d.op === 'haptic') { launcherHaptic(d); return reply({ ok: true }); }
     // GitHub "device flow" login. github.com refuses these requests from a web page, so they go through Capacitor's
