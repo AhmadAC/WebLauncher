@@ -476,6 +476,17 @@ export async function cycleLaunchMode(showToast) {
   await assembleAndLoadApp(currentRunningApp, showToast, { force: true });
 }
 
+// An app with <meta name="weblauncher-fullscreen"> draws edge to edge: no bars above and below it.
+function applyFullscreen(app) {
+  const entry = app.files && (app.files[app.entry || 'index.html'] || Object.values(app.files)[0]);
+  const html = String(app.code || (entry && !entry.isBinary && entry.content) || '');
+  const full = /<meta[^>]+name=["']weblauncher-fullscreen["']/i.test(html);
+  for (const id of ['runtime-safe-top', 'runtime-safe-bottom']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = full ? 'none' : '';
+  }
+}
+
 export function launchApp(app, showToast, collapseFloatingMenu) {
   if (!app || (!app.code && !app.files)) {
     if (showToast) showToast("App files are empty.");
@@ -499,6 +510,7 @@ export function launchApp(app, showToast, collapseFloatingMenu) {
 
   lastLaunchAttempt = { id: appKey, time: now };
   currentRunningApp = app;
+  applyFullscreen(app);
   updateModeButton();
   recordLog('APP_LAUNCH', `Launching: ${app.name} (ID: ${app.id})`);
 
