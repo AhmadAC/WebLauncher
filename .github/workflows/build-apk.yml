@@ -166,33 +166,30 @@ jobs:
             echo "} } }"
           } >> android/app/build.gradle
 
-      # Step 5: Build the APK, with the Python engine when possible
+      # Step 5: two APKs. The full one has the Python engine, which only runs on 64-bit tablets and phones;
+      # the lite one has no native code, so it installs on 32-bit ones too.
       - name: Build APK
         run: |
           cp -a android /tmp/android-plain
           build_apk() { (cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon --stacktrace); }
+          built() { find android/app/build/outputs/apk/debug -name "*.apk" | head -1; }
+          mkdir -p build/APK
           if bash plugins/android/wire-python.sh && build_apk; then
             echo "PYTHON_OK=1" >> "$GITHUB_ENV"
+            cp "$(built)" build/APK/WebLauncher.apk
           else
-            echo "::warning::The build with the Python engine failed. Building without it (not published)."
-            rm -rf android && cp -a /tmp/android-plain android
-            build_apk
+            echo "::warning::The build with the Python engine failed (nothing will be published)."
           fi
-
-      # Step 6: Collect the APK
-      - name: Package APK
-        run: |
-          mkdir -p build/APK
-          APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -1)
-          echo "Built: $APK"
-          cp "$APK" build/APK/WebLauncher.apk
+          rm -rf android && cp -a /tmp/android-plain android
+          build_apk
+          cp "$(built)" build/APK/WebLauncher-lite.apk
 
       # Step 7: Upload APK Artifact
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: WebLauncher-APK
-          path: build/APK/WebLauncher.apk
+          path: build/APK/*.apk
           retention-days: 14
 
       # Step 8: Publish for "Check for Updates". Not marked "latest", which belongs to the iPhone builds.
@@ -203,8 +200,8 @@ jobs:
         run: |
           TAG="android-${{ github.run_number }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" build/APK/WebLauncher.apk --clobber
+            gh release upload "$TAG" build/APK/*.apk --clobber
           else
-            gh release create "$TAG" build/APK/WebLauncher.apk \
+            gh release create "$TAG" build/APK/*.apk \
               --target "${{ github.sha }}" --title "Android ${{ github.run_number }}" --notes "Commit ${{ github.sha }}" --latest=false
           fi

@@ -27,6 +27,16 @@ public class ApkUpdaterPlugin extends Plugin {
     private static final String RELEASES = "https://github.com/AhmadAC/WebLauncher/releases/download/";
     private volatile boolean busy = false;
 
+    /** Tells the launcher which of the two APKs fits this device. */
+    @PluginMethod
+    public void device(PluginCall call) {
+        boolean arm64 = false;
+        for (String abi : Build.SUPPORTED_ABIS) arm64 |= "arm64-v8a".equals(abi);
+        JSObject info = new JSObject();
+        info.put("arm64", arm64);
+        call.resolve(info);
+    }
+
     @PluginMethod
     public void install(final PluginCall call) {
         final String url = call.getString("url", "");

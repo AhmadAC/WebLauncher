@@ -38,7 +38,10 @@ async function latestRelease() {
     const list = await github('releases?per_page=30');
     for (const rel of list) {
       const n = Number((/^android-(\d+)$/.exec(rel.tag_name) || [])[1]);
-      const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name));
+      // 32-bit devices cannot run the Python engine, so they take the lite APK
+      const info = await window.Capacitor.Plugins.ApkUpdater?.device?.().catch(() => null);
+      const wanted = info && !info.arm64 ? 'WebLauncher-lite.apk' : 'WebLauncher.apk';
+      const apk = (rel.assets || []).find(a => a.name === wanted);
       if (n && apk) return { build: n, sha: (String(rel.body || '').match(/[0-9a-f]{40}/) || [''])[0], url: apk.browser_download_url, size: apk.size };
     }
     throw new Error('No Android build has been published yet. (Wait for the GitHub build to finish. If it finished, check its warnings.)');
