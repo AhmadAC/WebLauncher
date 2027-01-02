@@ -41,7 +41,7 @@ async function latestRelease() {
       const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name));
       if (n && apk) return { build: n, sha: (String(rel.body || '').match(/[0-9a-f]{40}/) || [''])[0], url: apk.browser_download_url, size: apk.size };
     }
-    throw new Error('No Android build has been published yet. (The ANDROID_KEYSTORE_B64 secret must be set.)');
+    throw new Error('No Android build has been published yet. (Wait for the GitHub build to finish. If it finished, check its warnings.)');
   }
   const rel = await github('releases/latest', 'No published build was found. Wait for the GitHub build to finish. (The repository must be public.)');
   const ipa = (rel.assets || []).find(a => /\.ipa$/i.test(a.name));
@@ -140,6 +140,19 @@ function setup() {
       const link = make('input', '', 'display:none; width:100%; padding:8px; border-radius:8px; background:#000; color:#fff; border:1px solid #444; font-size:0.7rem;', panel);
       link.readOnly = true; link.value = latest.url;
       update.onclick = async () => {
+        const installer = android() && window.Capacitor.Plugins.ApkUpdater;
+        if (installer) {
+          update.disabled = true; steps.textContent = 'Downloading...';
+          let listener;
+          try {
+            listener = await installer.addListener('progress', p => { if (p.percent >= 0) steps.textContent = `Downloading... ${p.percent}%`; });
+            await installer.install({ url: latest.url });
+            steps.textContent = 'Tap Update in the Android window. Your apps and data stay.';
+          } catch (e) { steps.textContent = e.message; }
+          listener?.remove();
+          update.disabled = false;
+          return;
+        }
         if (android()) {
           steps.textContent = 'Your browser downloads the update. Open the download and tap Update.\nThe first time, allow installing from that browser. Your apps and data stay.';
           setTimeout(() => { window.location.href = latest.url; }, 1500);

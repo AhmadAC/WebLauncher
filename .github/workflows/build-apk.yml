@@ -106,6 +106,7 @@ jobs:
           public class MainActivity extends BridgeActivity {
             @Override
             public void onCreate(Bundle savedInstanceState) {
+              registerPlugin(ApkUpdaterPlugin.class);
               super.onCreate(savedInstanceState);
               try {
                 ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
@@ -121,6 +122,7 @@ jobs:
           }
           JAVA
           sed -i 's/^          //' "$MAIN"
+          cp plugins/android/ApkUpdaterPlugin.java "$(dirname "$MAIN")/"
 
           # Permissions + cleartext traffic (BLE, camera for QR scanning, local-network access)
           python3 - <<'PY'
@@ -132,6 +134,7 @@ jobs:
             '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
             '<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />',
             '<uses-permission android:name="android.permission.CAMERA" />',
+            '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />',
             '<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
             '<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
             '<uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />',
@@ -151,24 +154,17 @@ jobs:
           print(s)
           PY
 
-      # Android only installs an update over the old app when both are signed with the same key.
-      # The key is kept in the repository secret ANDROID_KEYSTORE_B64.
+      # Android only installs an update over the old app when both are signed with the same key,
+      # so the key lives in the repository (no secrets to set up).
       - name: Version and signing key
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           sed -i 's/versionCode .*/versionCode ${{ github.run_number }}/; s/versionName .*/versionName "1.0.${{ github.run_number }}"/' android/app/build.gradle
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > android/app/wl.keystore
-            {
-              echo "android { signingConfigs { debug {"
-              echo "  storeFile file('wl.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android'"
-              echo "} } }"
-            } >> android/app/build.gradle
-            echo "SIGNED=1" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No ANDROID_KEYSTORE_B64 secret. The APK is built but not published for in-app updates."
-          fi
+          base64 -d plugins/android/signing.keystore.b64 > android/app/wl.keystore
+          {
+            echo "android { signingConfigs { debug {"
+            echo "  storeFile file('wl.keystore'); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android'"
+            echo "} } }"
+          } >> android/app/build.gradle
 
       # Step 5: Build the APK, with the Python engine when possible
       - name: Build APK
@@ -201,7 +197,7 @@ jobs:
 
       # Step 8: Publish for "Check for Updates". Not marked "latest", which belongs to the iPhone builds.
       - name: Publish release for in-app updates
-        if: env.SIGNED == '1' && env.PYTHON_OK == '1' && github.ref_name == github.event.repository.default_branch
+        if: env.PYTHON_OK == '1' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
