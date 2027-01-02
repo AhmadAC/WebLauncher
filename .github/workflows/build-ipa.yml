@@ -367,6 +367,28 @@ jobs:
 
           node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('InstagramPlugin')){c.packageClassList.push('InstagramPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('InstagramPlugin added to packageClassList')}"
 
+      # On-device speech recognition for Video Saver (finds swear words in downloaded videos)
+      - name: Wire speech recognition plugin
+        run: |
+          SS_SRC=$(find plugins -name SpeechScanPlugin.swift | head -1)
+          if [ -z "$SS_SRC" ]; then echo "::warning::SpeechScanPlugin.swift not found, skipping"; exit 0; fi
+          cp -f "$SS_SRC" ios/App/App/SpeechScanPlugin.swift
+
+          ruby << 'RUBY'
+          require 'xcodeproj'
+          project = Xcodeproj::Project.open('ios/App/App.xcodeproj')
+          app_target = project.targets.find { |t| t.name == 'App' } || project.targets.first
+          app_group = project.main_group.find_subpath('App', true)
+          unless app_group.files.any? { |f| f.path == 'SpeechScanPlugin.swift' }
+            app_target.add_file_references([app_group.new_file('SpeechScanPlugin.swift')])
+          end
+          project.save
+          puts 'Wired SpeechScanPlugin.swift into App.xcodeproj'
+          RUBY
+
+          node -e "const fs=require('fs');const p='ios/App/App/capacitor.config.json';const c=JSON.parse(fs.readFileSync(p,'utf8'));c.packageClassList=c.packageClassList||[];if(!c.packageClassList.includes('SpeechScanPlugin')){c.packageClassList.push('SpeechScanPlugin');fs.writeFileSync(p,JSON.stringify(c,null,2));console.log('SpeechScanPlugin added to packageClassList')}"
+          /usr/libexec/PlistBuddy -c "Add :NSSpeechRecognitionUsageDescription string 'Video Saver listens to your downloaded videos on this iPhone to find swear words.'" ios/App/App/Info.plist || /usr/libexec/PlistBuddy -c "Set :NSSpeechRecognitionUsageDescription 'Video Saver listens to your downloaded videos on this iPhone to find swear words.'" ios/App/App/Info.plist
+
       # Embedded Python + the Video Saver engine (yt-dlp on the iPhone). Rolls itself back if anything fails.
       - name: Wire embedded Python engine
         env:
