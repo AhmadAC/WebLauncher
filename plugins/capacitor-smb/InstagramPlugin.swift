@@ -100,6 +100,23 @@ final class InstagramController: UIViewController, WKNavigationDelegate, WKUIDel
     return best})()
     """
 
+    // Instagram draws Reels narrower than the screen, cutting off the side buttons: move those inside the visible area
+    private static let fitScreen = """
+    (function(){if(window.__wlfit)return;window.__wlfit=1;
+    function edge(el){var right=innerWidth;for(var p=el.parentElement;p&&p!==document.body;p=p.parentElement){
+    var c=getComputedStyle(p);if(c.overflowX!=='visible'||c.clipPath!=='none'||c.contain.indexOf('paint')>=0)
+    right=Math.min(right,p.getBoundingClientRect().right)}return right}
+    function fit(){var icons=document.querySelectorAll('svg[aria-label=Like],svg[aria-label=Unlike],svg[aria-label^=Audio]');
+    for(var i=0;i<icons.length;i++){var rail=icons[i];
+    while(rail.parentElement&&rail.parentElement!==document.body&&rail.parentElement.getBoundingClientRect().width<90)rail=rail.parentElement;
+    var r=rail.getBoundingClientRect(),far=r.right,all=rail.querySelectorAll('*');
+    for(var j=0;j<all.length;j++){var b=all[j].getBoundingClientRect();if(b.width&&b.right>far)far=b.right}
+    if(!r.width||r.left>innerWidth)continue;
+    var old=Number(rail.getAttribute('data-wlshift'))||0,next=Math.max(0,Math.round(far+old-edge(rail)+8));
+    if(next!==old){rail.setAttribute('data-wlshift',next);rail.style.setProperty('translate',-next+'px 0','important')}}}
+    setInterval(fit,300);fit()})()
+    """
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
@@ -113,6 +130,7 @@ final class InstagramController: UIViewController, WKNavigationDelegate, WKUIDel
         cfg.websiteDataStore = WKWebsiteDataStore.default()
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.userContentController.addUserScript(WKUserScript(source: InstagramController.fitScreen, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: cfg)
         web.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         web.navigationDelegate = self

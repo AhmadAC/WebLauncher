@@ -35,6 +35,22 @@ public class InstagramPlugin extends Plugin {
         + "var links=a.querySelectorAll('a[href]');for(var i=0;i<links.length;i++){var c=clean((links[i].getAttribute('href')||'').match(re));if(c){score=v;best=c;return}}});"
         + "return best})()";
 
+    // Instagram draws Reels narrower than the screen, cutting off the side buttons: move those inside the visible area
+    private static final String FIT_SCREEN =
+        "(function(){if(window.__wlfit)return;window.__wlfit=1;"
+        + "function edge(el){var right=innerWidth;for(var p=el.parentElement;p&&p!==document.body;p=p.parentElement){"
+        + "var c=getComputedStyle(p);if(c.overflowX!=='visible'||c.clipPath!=='none'||c.contain.indexOf('paint')>=0)"
+        + "right=Math.min(right,p.getBoundingClientRect().right)}return right}"
+        + "function fit(){var icons=document.querySelectorAll('svg[aria-label=Like],svg[aria-label=Unlike],svg[aria-label^=Audio]');"
+        + "for(var i=0;i<icons.length;i++){var rail=icons[i];"
+        + "while(rail.parentElement&&rail.parentElement!==document.body&&rail.parentElement.getBoundingClientRect().width<90)rail=rail.parentElement;"
+        + "var r=rail.getBoundingClientRect(),far=r.right,all=rail.querySelectorAll('*');"
+        + "for(var j=0;j<all.length;j++){var b=all[j].getBoundingClientRect();if(b.width&&b.right>far)far=b.right}"
+        + "if(!r.width||r.left>innerWidth)continue;"
+        + "var old=Number(rail.getAttribute('data-wlshift'))||0,next=Math.max(0,Math.round(far+old-edge(rail)+8));"
+        + "if(next!==old){rail.setAttribute('data-wlshift',next);rail.style.setProperty('translate',-next+'px 0','important')}}}"
+        + "setInterval(fit,300);fit()})()";
+
     private WebView web;
     private Dialog dialog;
     private final LinkedHashSet<String> saved = new LinkedHashSet<>();
@@ -90,6 +106,11 @@ public class InstagramPlugin extends Plugin {
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(FIT_SCREEN, null);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String scheme = String.valueOf(request.getUrl().getScheme());
